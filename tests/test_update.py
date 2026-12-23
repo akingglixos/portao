@@ -2,11 +2,16 @@
 import copy
 import os
 import shutil
+import socket
+import ssl
+import stat
 import sys
 import tempfile
 import threading
 import time
 import unittest
+import urllib.error
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -348,6 +353,105 @@ class GuardUpdate(unittest.TestCase):
         self.assertEqual(self.store.state["last_version"], __version__)
         self.assertTrue(any(h["kind"] == "update" and not h["ok"] and "voltou" in h["detail"] for h in self.store.state["history"]))
         self.assertFalse(g.update_available())
+
+
+class Network(unittest.TestCase):
+    """Erros de rede: o motivo real aparece e, no Windows, o curl do sistema é a segunda via."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d, True)
+        self.args = os.path.join(self.d, "args.txt")
+
+    def fake_curl(self, body):
+        path = os.path.join(self.d, "curl")
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"" + self.args + "\"\n" + body + "\n")
+        os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
+        return path
+
+    def get(self, exc, curl=None, **kw):
+        with mock.patch("urllib.request.urlopen", side_effect=exc), mock.patch.object(updater, "curl_path", return_value=curl):
+            return updater.http_get("https://api.github.com/repos/dono/portao/releases/latest", **{"limit": 1000, **kw})
+
+    def message_of(self, exc, curl=None):
+        with self.assertRaises(updater.UpdateError) as cm:
+            self.get(exc, curl)
+        return str(cm.exception)
+
+    def test_reasons_are_explained(self):
+        cases = [
+            (urllib.error.URLError(ssl.SSLCertVerificationError(1, "certificate verify failed")), "certificado"),
+            (urllib.error.URLError(ssl.SSLError(1, "handshake")), "conexão segura"),
+            (urllib.error.URLError(socket.gaierror(11001, "getaddrinfo failed")), "DNS"),
+            (TimeoutError("timed out"), "demorou demais"),
+            (urllib.error.URLError(ConnectionRefusedError(10061, "recusada")), "bloqueada"),
+            (urllib.error.URLError(PermissionError(13, "proibido")), "bloqueada"),
+            (urllib.error.URLError(ConnectionResetError(10054, "reset")), "interrompida"),
+            (urllib.error.URLError(OSError("algo estranho")), "falha de rede"),
+        ]
+        for exc, word in cases:
+            with self.subTest(word):
+                msg = self.message_of(exc)
+                self.assertIn("Não consegui falar com o GitHub", msg)
+                self.assertIn(word, msg)
+                self.assertIn("[", msg)  # o motivo técnico não fica escondido
+
+    def test_http_errors_keep_their_own_messages_and_skip_curl(self):
+        curl = self.fake_curl("echo nao deveria rodar")
+        for code, word in ((404, "Não achei versões"), (403, "limitou"), (500, "HTTP 500")):
+            with self.subTest(code):
+                exc = urllib.error.HTTPError("https://x", code, "m", {}, None)
+                self.assertIn(word, self.message_of(exc, curl))
+        self.assertFalse(os.path.exists(self.args), "com resposta do GitHub não há segunda via")
+
+    def test_curl_is_the_second_way(self):
+        curl = self.fake_curl("printf 'conteudo do github'")
+        data = self.get(urllib.error.URLError(ssl.SSLCertVerificationError(1, "x")), curl)
+        self.assertEqual(data, b"conteudo do github")
+        with open(self.args) as f:
+            args = f.read().split("\n")
+        for must in ("--fail", "--silent", "--proto", "=https", "--proto-redir", "--max-filesize", "1000"):
+            self.assertIn(must, args)
+        self.assertEqual(args[args.index("--") + 1], "https://api.github.com/repos/dono/portao/releases/latest")
+
+    def test_curl_result_keeps_the_limit_and_the_status_messages(self):
+        curl = self.fake_curl("head -c 2000 /dev/zero")
+        with self.assertRaises(updater.UpdateError) as cm:
+            self.get(urllib.error.URLError(OSError("x")), curl)
+        self.assertIn("grande demais", str(cm.exception))
+        curl = self.fake_curl("echo 'curl: (22) The requested URL returned error: 404' >&2; exit 22")
+        self.assertIn("Não achei versões", self.message_of(urllib.error.URLError(OSError("x")), curl))
+
+    def test_both_ways_failing_tells_both_reasons(self):
+        curl = self.fake_curl("echo 'curl: (6) Could not resolve host' >&2; exit 6")
+        msg = self.message_of(urllib.error.URLError(socket.gaierror(11001, "getaddrinfo failed")), curl)
+        self.assertIn("DNS", msg)
+        self.assertIn("curl do Windows também falhou", msg)
+        self.assertIn("Could not resolve host", msg)
+
+    def test_missing_or_broken_curl_does_not_hide_the_first_error(self):
+        msg = self.message_of(urllib.error.URLError(socket.gaierror(1, "x")), os.path.join(self.d, "nao-existe"))
+        self.assertIn("DNS", msg)
+        self.assertIn("curl do Windows também falhou", msg)
+
+    def test_curl_path_only_on_windows(self):
+        if os.name != "nt":
+            self.assertIsNone(updater.curl_path())
+
+    def test_guard_shows_the_real_reason_in_the_panel(self):
+        exc = urllib.error.URLError(ssl.SSLCertVerificationError(1, "unable to get local issuer certificate"))
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        store = Store(d)
+        store.set_password("senha-forte")
+        store.update_config({"update": {"repo": REPO, "enabled": True}})
+        with mock.patch("urllib.request.urlopen", side_effect=exc), mock.patch.object(updater, "curl_path", return_value=None):
+            g = Guard(store, ai=FakeAI(), ops=FakeOps(), restart=lambda: None)
+            with self.assertRaises(Exception):
+                g.update_check()
+        self.assertIn("certificado", store.state["update"]["error"])
+        self.assertIn("unable to get local issuer certificate", store.state["update"]["error"])
 
 
 if __name__ == "__main__":

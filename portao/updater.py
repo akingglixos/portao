@@ -12,6 +12,8 @@ import json
 import os
 import re
 import shutil
+import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -34,6 +36,10 @@ MEMBER_RE = re.compile(r"^portao/([A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.py$")
 
 class UpdateError(Exception):
     pass
+
+
+class CurlFailed(UpdateError):
+    """O curl do Windows não conseguiu nem chegar ao GitHub (diferente de receber um 404, por exemplo)."""
 
 
 # ---------------------------------------------------------------- versões e ponteiros
@@ -101,6 +107,63 @@ def rollback(r=None):
 
 
 # ---------------------------------------------------------------- rede
+def _http_status_error(code):
+    if code == 404:
+        return UpdateError("Não achei versões publicadas nesse repositório (nome errado, privado ou sem nenhuma versão).")
+    if code in (403, 429):
+        return UpdateError("O GitHub limitou as consultas por agora. Tente de novo mais tarde.")
+    return UpdateError(f"Erro do GitHub (HTTP {code}).")
+
+
+def explain_network_error(e):
+    """Traduz o erro de rede em algo que o responsável entende, sem esconder o motivo técnico."""
+    r = getattr(e, "reason", None) or e
+    if isinstance(r, ssl.SSLCertVerificationError):
+        why = "o Windows não confiou no certificado do GitHub (confira a data e a hora do PC e rode o Windows Update)"
+    elif isinstance(r, ssl.SSLError):
+        why = "falha na conexão segura (SSL)"
+    elif isinstance(r, socket.gaierror):
+        why = "não encontrei o endereço do GitHub (DNS ou sem internet)"
+    elif isinstance(r, (TimeoutError, socket.timeout)):
+        why = "o GitHub demorou demais para responder"
+    elif isinstance(r, (ConnectionRefusedError, PermissionError)) or getattr(r, "winerror", None) in (10013, 10061):
+        why = "a conexão foi bloqueada (firewall, antivírus ou proxy)"
+    elif isinstance(r, ConnectionError):
+        why = "a conexão foi interrompida"
+    else:
+        why = "falha de rede"
+    detail = f"{type(r).__name__}: {r}".replace("\n", " ")[:160]
+    return f"{why} [{detail}]"
+
+
+def curl_path():
+    """curl.exe que vem com o Windows 10/11 (usa a conexão segura do próprio Windows). None se não existir."""
+    if os.name != "nt":
+        return None
+    exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "curl.exe")
+    return exe if os.path.isfile(exe) else None
+
+
+def curl_get(exe, url, limit, timeout, accept):
+    """Segunda via de conexão: o curl do Windows. Devolve os bytes ou levanta UpdateError."""
+    cmd = [exe, "--silent", "--show-error", "--fail", "--location", "--max-redirs", "5",
+           "--proto", "=https", "--proto-redir", "=https", "--max-time", str(int(timeout)),
+           "--max-filesize", str(limit), "--user-agent", UA, "--header", f"Accept: {accept}", "--", url]
+    try:
+        p = subprocess.run(cmd, capture_output=True, timeout=timeout + 15, creationflags=NOWIN)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise CurlFailed(f"não rodou ({type(e).__name__})") from e
+    if p.returncode == 0:
+        if len(p.stdout) > limit:
+            raise UpdateError("O arquivo da atualização é grande demais.")
+        return p.stdout
+    text = p.stderr.decode("utf-8", "replace").strip().replace("\n", " ")
+    m = re.search(r"error: (\d{3})", text)
+    if m:
+        raise _http_status_error(int(m.group(1)))
+    raise CurlFailed(f"código {p.returncode}: {text[:160]}")
+
+
 def http_get(url, limit, timeout=25, accept="*/*"):
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": accept})
     try:
@@ -116,13 +179,16 @@ def http_get(url, limit, timeout=25, accept="*/*"):
                 chunks.append(b)
             return b"".join(chunks)
     except urllib.error.HTTPError as e:
-        if e.code == 404:
-            raise UpdateError("Não achei versões publicadas nesse repositório (nome errado, privado ou sem nenhuma versão).") from e
-        if e.code in (403, 429):
-            raise UpdateError("O GitHub limitou as consultas por agora. Tente de novo mais tarde.") from e
-        raise UpdateError(f"Erro do GitHub (HTTP {e.code}).") from e
+        raise _http_status_error(e.code) from e
     except (urllib.error.URLError, TimeoutError, OSError) as e:
-        raise UpdateError("Não consegui falar com o GitHub. Confira a internet.") from e
+        first = explain_network_error(e)
+        exe = curl_path()
+        if exe:  # segunda tentativa com o curl do Windows, que usa a conexão segura do próprio sistema
+            try:
+                return curl_get(exe, url, limit, timeout, accept)
+            except CurlFailed as e2:  # outros erros (404, limite...) vêm de uma resposta real do GitHub: sobem direto
+                first += f"; o curl do Windows também falhou ({e2})"
+        raise UpdateError(f"Não consegui falar com o GitHub: {first}. Confira a internet, o relógio do PC e o antivírus/firewall.") from e
 
 
 def check(repo, get=http_get, api="https://api.github.com"):
