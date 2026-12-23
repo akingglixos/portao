@@ -210,7 +210,44 @@ $lnk.WorkingDirectory = $dest
 $lnk.Description = "Abrir o Portao"
 $lnk.Save()
 
-Start-Sleep -Seconds 6
+# 8) Conferir se o servico realmente subiu (e dizer o que olhar se nao)
+Write-Host ""
+Write-Host "Conferindo o servico..." -ForegroundColor Cyan
+$task = Get-ScheduledTask -TaskName "PortaoGuard" -ErrorAction SilentlyContinue
+if ($task) {
+    Write-Host ("Tarefa PortaoGuard: " + $task.State) -ForegroundColor Green
+} else {
+    Write-Host "ATENCAO: a tarefa PortaoGuard nao foi encontrada logo depois de criada." -ForegroundColor Red
+}
+$up = $false
+for ($i = 0; $i -lt 20; $i++) {
+    try {
+        $tcp = New-Object System.Net.Sockets.TcpClient
+        $tcp.Connect("127.0.0.1", 47615)
+        $tcp.Close()
+        $up = $true
+        break
+    } catch {
+        Start-Sleep -Seconds 1
+    }
+}
+if ($up) {
+    Write-Host "Servico respondendo na porta 47615." -ForegroundColor Green
+} else {
+    Write-Host "ATENCAO: o servico NAO respondeu em 20 segundos. O PC nao esta protegido." -ForegroundColor Red
+    if ($task) {
+        $ti = Get-ScheduledTaskInfo -TaskName "PortaoGuard" -ErrorAction SilentlyContinue
+        if ($ti) { Write-Host ("Ultimo resultado da tarefa: " + $ti.LastTaskResult + " (0 = ok; 267009 = ainda rodando)") }
+    }
+    foreach ($name in @("supervisor.log", "guard.err", "guard.log")) {
+        $f = Join-Path $data $name
+        if (Test-Path -LiteralPath $f) {
+            Write-Host ("--- " + $f + " (ultimas linhas) ---")
+            Get-Content -LiteralPath $f -Tail 8 | ForEach-Object { Write-Host $_ }
+        }
+    }
+    Write-Host "Copie esta tela e envie para quem cuida do Portao."
+}
 Push-Location $vdir
 Write-Host ""
 Write-Host "Estado do servico:" -ForegroundColor Cyan
