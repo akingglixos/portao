@@ -507,7 +507,13 @@ class Guard:
         try:
             out = self.ai.ask(cfg, "Responda apenas com a palavra OK.", "teste", max_tokens=20)
         except ai_check.AIError as e:
-            err(502, str(e))
+            msg = str(e)
+            if e.detail:
+                msg += f" Motivo informado pela IA: {e.detail}"
+            if "credit balance" in e.detail.lower():
+                msg += (" A assinatura do Claude (claude.ai) não inclui a API: o crédito da API é comprado à parte, "
+                        "no Claude Console, em Billing.")
+            err(502, msg)
         return {"ok": True, "message": f"A IA respondeu: {out.strip()[:60]}"}
 
 

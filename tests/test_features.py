@@ -441,3 +441,56 @@ class ThemeCase(unittest.TestCase):
         self.assertFalse(t.apply("dark"))
         self.assertTrue(t.apply("light"))
         self.assertEqual(t.P.red, t.LIGHT["red"])
+
+
+class AiErrors(unittest.TestCase):
+    def http_error(self, code, body):
+        import io
+        import urllib.error
+
+        return urllib.error.HTTPError("https://api.anthropic.com/v1/messages", code, "x", {}, io.BytesIO(body if isinstance(body, bytes) else body.encode()))
+
+    def post_with(self, code, body):
+        with mock.patch.object(ai_check.urllib.request, "urlopen", side_effect=self.http_error(code, body)):
+            with self.assertRaises(ai_check.AIError) as cm:
+                ai_check._post("https://x", {}, {})
+        return cm.exception
+
+    def test_400_shows_the_servers_reason_to_the_admin(self):
+        e = self.post_with(400, '{"type":"error","error":{"type":"invalid_request_error","message":"model: nome-errado"}}')
+        self.assertEqual(str(e), "Erro da IA (HTTP 400).")
+        self.assertEqual(e.detail, "model: nome-errado")
+
+    def test_credit_balance_gets_a_plain_message(self):
+        e = self.post_with(400, '{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}')
+        self.assertIn("sem crédito", str(e))
+        self.assertIn("credit balance", e.detail)
+
+    def test_other_codes_keep_their_messages_and_add_the_detail(self):
+        self.assertIn("chave da IA foi recusada", str(self.post_with(401, '{"error":{"message":"invalid x-api-key"}}')))
+        self.assertEqual(self.post_with(401, '{"error":{"message":"invalid x-api-key"}}').detail, "invalid x-api-key")
+        self.assertIn("sobrecarregada", str(self.post_with(429, "{}")))
+
+    def test_detail_is_clean_short_and_never_has_a_key(self):
+        self.assertEqual(ai_check.api_message(b"<html>  bad   gateway </html>"), "<html> bad gateway </html>")
+        self.assertEqual(ai_check.api_message(b'{"error":{"message":"chave sk-ant-api03-ABCDEFGH1234 invalida"}}'), "chave sk-... invalida")
+        self.assertLessEqual(len(ai_check.api_message(b"x" * 5000)), 300)
+        self.assertEqual(ai_check.api_message(b'{"error":"texto simples"}'), "texto simples")
+        self.assertEqual(ai_check.api_message(b""), "")
+
+    def test_admin_test_shows_the_reason_but_the_child_does_not(self):
+        class Boom:
+            configured = staticmethod(lambda cfg: True)
+
+            def ask(self, *a, **k):
+                raise ai_check.AIError("Erro da IA (HTTP 400).", "Your credit balance is too low to access the Anthropic API.")
+
+        g = Guard(Store(tempfile.mkdtemp()), ai=Boom(), ops=FakeOps(), get=FakeGitHub().get, restart=lambda: None)
+        g.store.set_password("senha-forte")
+        g.store.update_config({"ai": {"api_key": "k"}})
+        with self.assertRaises(Exception) as cm:
+            g.admin_test_ai()
+        text = str(cm.exception)
+        self.assertIn("Motivo informado pela IA", text)
+        self.assertIn("credit balance", text)
+        self.assertIn("não inclui a API", text)

@@ -148,7 +148,7 @@ Saiba os limites antes de confiar:
 | Site não bloqueia | O serviço precisa ser administrador (`guard.log` mostra erro de permissão no `hosts`). Reinicie o navegador. |
 | "Usuário não encontrado" | Confira o nome da conta em `chess.com/member/NOME`. |
 | Vitória recém-jogada não aparece | O Chess.com pode levar um tempo para publicar; espere 1 a 2 minutos e verifique de novo. |
-| Erro da IA | Chave, crédito ou internet. O painel (*Salvar e testar IA*) mostra o motivo. |
+| Erro da IA (por exemplo "HTTP 400") | Chave, crédito, nome do modelo ou internet. *Salvar e testar IA* mostra o "Motivo informado pela IA", que é a mensagem do próprio servidor. "Credit balance is too low" significa conta da API sem crédito: **a assinatura do Claude (claude.ai) não inclui a API**, o crédito é comprado à parte no Claude Console, em Billing. "model: ..." significa nome de modelo errado na aba *IA*. |
 | "O limite de N avaliações por dia já foi usado" | É o teto da aba *IA* protegendo a sua conta. Aumente o número ou espere o dia seguinte (a contagem é das últimas 24 horas). |
 | A IA reprova um resumo que a criança considera bom | Em *Resumo*, confira a idade (10) e baixe o mínimo de palavras; leia o resumo reprovado no histórico para ver o motivo dado. |
 | "Não achei o arquivo bloqueios.txt" | Crie `bloqueios.txt` na raiz da branch `main` do repositório configurado na aba *Atualização* (o repositório precisa ser público). |

@@ -783,7 +783,7 @@ class AdminWindow:
         f.pack(fill="both", expand=True)
         bar = ttk.Frame(f)  # a barra de baixo existe antes das abas (algumas abas já pedem dados ao abrir)
         bar.pack(side="bottom", fill="x", pady=(12, 0))
-        self.status = ttk.Label(bar, text="", style="Muted.TLabel")
+        self.status = ttk.Label(bar, text="", style="Muted.TLabel", wraplength=470, justify="left")
         self.status.pack(side="left")
         ttk.Button(bar, text="Fechar", command=self.close).pack(side="right")
         ttk.Button(bar, text="Salvar", style="Primary.TButton", command=self.save).pack(side="right", padx=8)

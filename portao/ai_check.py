@@ -12,13 +12,33 @@ MAX_ANSWER = 400
 
 
 class AIError(Exception):
-    pass
+    """`detail` guarda o motivo técnico dado pelo servidor da IA (só o responsável vê; a criança vê a mensagem simples)."""
+
+    def __init__(self, message, detail=""):
+        super().__init__(message)
+        self.detail = detail
 
 
 def configured(cfg):
     if cfg["provider"] == "anthropic":
         return bool(cfg["api_key"])
     return bool(cfg["base_url"])
+
+
+def api_message(raw):
+    """Texto de erro que o servidor da IA mandou (Anthropic e compatíveis OpenAI usam {"error": {"message": ...}}), limpo e curto."""
+    try:
+        text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
+        try:
+            data = json.loads(text)
+            err = data.get("error") if isinstance(data, dict) else None
+            text = (err.get("message") if isinstance(err, dict) else err) or (data.get("message") if isinstance(data, dict) else "") or text
+        except ValueError:
+            pass
+        text = re.sub(r"\s+", " ", str(text)).strip()
+        return re.sub(r"sk-[A-Za-z0-9_\-]{6,}", "sk-...", text)[:300]  # nunca devolver pedaço de chave
+    except Exception:
+        return ""
 
 
 def _post(url, headers, body, timeout=60):
@@ -28,11 +48,17 @@ def _post(url, headers, body, timeout=60):
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
+        try:
+            detail = api_message(e.read(4000))
+        except Exception:
+            detail = ""
+        if "credit balance" in detail.lower():
+            raise AIError("A conta da API está sem crédito. Avise o responsável.", detail) from e
         if e.code in (401, 403):
-            raise AIError("A chave da IA foi recusada. Avise o responsável.") from e
+            raise AIError("A chave da IA foi recusada. Avise o responsável.", detail) from e
         if e.code == 429:
-            raise AIError("A IA está sobrecarregada ou sem crédito. Tente de novo daqui a pouco.") from e
-        raise AIError(f"Erro da IA (HTTP {e.code}).") from e
+            raise AIError("A IA está sobrecarregada ou sem crédito. Tente de novo daqui a pouco.", detail) from e
+        raise AIError(f"Erro da IA (HTTP {e.code}).", detail) from e
     except (urllib.error.URLError, TimeoutError, ValueError, OSError) as e:
         raise AIError("Não consegui falar com a IA. Confira a internet.") from e
 
