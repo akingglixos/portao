@@ -114,6 +114,8 @@ Saiba os limites antes de confiar:
 | Erro na interface | `.portao_ui.log` na pasta pessoal do usuário. |
 | Depois de atualizar, algo não funciona | Responsável > Atualização > **Voltar para a versão anterior**. Se o painel não abrir: `.\voltar.ps1` como administrador. `C:\ProgramData\Portao\supervisor.log` mostra quando o serviço reiniciou ou voltou de versão, e `guard.err` o erro da versão que caiu. |
 | "Não achei versões publicadas" na aba Atualização | O repositório precisa ser público, ter pelo menos uma *Release* e o nome certo (`usuario/nome`). A release precisa ter os arquivos `portao-X.Y.Z.zip` e `manifest.json`. |
+| "Não consegui falar com o GitHub [...]" na aba Atualização | A mensagem diz o motivo (certificado, DNS, firewall, tempo esgotado) e o detalhe técnico entre colchetes. Se o `curl.exe` do Windows funciona e o serviço não, costuma ser antivírus ou firewall barrando o Python do serviço: libere `pythonw.exe`/`python.exe` da pasta do Python usado pelo Portão. O Portão tenta sozinho uma segunda via pelo `curl.exe` do Windows antes de mostrar o erro. |
+| O instalador termina com "ATENÇÃO: o serviço NÃO respondeu" | O serviço não subiu. O instalador mostra as últimas linhas de `supervisor.log`, `guard.err` e `guard.log` (em `C:\ProgramData\Portao`). Confira também `Get-ScheduledTask PortaoGuard`. Enquanto o serviço não responde, o PC **não está protegido**. |
 
 ## Privacidade
 
