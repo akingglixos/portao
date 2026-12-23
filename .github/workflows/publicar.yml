@@ -1,0 +1,83 @@
+# Botão "Publicar versão": Actions > Publicar versão > Run workflow.
+# Só roda a partir da main. Monta o pacote, roda o autoteste e os testes e,
+# se tudo passar, cria a release vX.Y.Z (X.Y.Z vem de portao/__init__.py) com os arquivos
+# que o Portão baixa: portao-X.Y.Z.zip e manifest.json.
+# Os PCs só *avisam* da nova versão; quem instala é o responsável, com a senha.
+name: Publicar versão
+
+on:
+  workflow_dispatch:
+    inputs:
+      notas:
+        description: "O que mudou nesta versão (aparece como notas no painel do responsável)"
+        required: true
+        default: "Pequenos ajustes."
+      ensaio:
+        description: "Só montar e testar, sem publicar nada"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publicar-versao
+  cancel-in-progress: false
+
+jobs:
+  publicar:
+    name: Montar, testar e publicar
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    timeout-minutes: 15
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v4
+
+      - name: Instalar o Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Montar e testar (autoteste + testes unitários)
+        run: python tools/empacotar.py
+
+      - name: Conferir a versão
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(python -c "import json; print(json.load(open('dist/manifest.json'))['version'])")
+          if ! echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::Versão inválida: $VERSION"
+            exit 1
+          fi
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "::error::A versão v$VERSION já foi publicada. Aumente __version__ em portao/__init__.py antes de publicar de novo."
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Versão $VERSION montada e testada."
+
+      - name: Publicar a release
+        if: ${{ !inputs.ensaio }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.v.outputs.version }}
+          NOTAS: ${{ inputs.notas }}
+        run: |
+          gh release create "v$VERSION" \
+            "dist/portao-$VERSION.zip" \
+            "dist/manifest.json" \
+            "dist/Portao-completo-$VERSION.zip" \
+            --target "$GITHUB_SHA" \
+            --title "Portão $VERSION" \
+            --notes "$NOTAS"
+          echo "Publicada: v$VERSION" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Resumo do ensaio
+        if: ${{ inputs.ensaio }}
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          echo "Ensaio: a versão $VERSION passou nos testes. Nada foi publicado." >> "$GITHUB_STEP_SUMMARY"

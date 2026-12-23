@@ -134,7 +134,11 @@ python -m portao selftest                                     # o mesmo autotest
 
 **Publicar uma versão** (só depois de testada e aprovada):
 
-1. Aumente `__version__` em `portao/__init__.py` (ex.: `1.1.1`). Só aumente `INSTALLER_LEVEL` se a mudança exigir rodar o `instalar.ps1` de novo.
-2. `python tools/empacotar.py`: roda o autoteste e os testes e, se tudo passar, cria em `dist/` o `portao-X.Y.Z.zip`, o `manifest.json` e o pacote completo.
-3. Crie a *Release* no GitHub com a tag `vX.Y.Z`, anexando `portao-X.Y.Z.zip` e `manifest.json` (e o pacote completo, se quiser). O texto da release é o que aparece como "notas" no painel. Pelo terminal: `gh release create vX.Y.Z dist/portao-X.Y.Z.zip dist/manifest.json dist/Portao-completo-X.Y.Z.zip --title "Portão X.Y.Z" --notes "O que mudou"`.
-4. Nos PCs, o aviso aparece em até 6 horas (ou na hora, com *Verificar agora*) e o responsável instala pelo painel.
+1. Aumente `__version__` em `portao/__init__.py` (ex.: `1.1.2`) e envie para a `main`. Só aumente `INSTALLER_LEVEL` se a mudança exigir rodar o `instalar.ps1` de novo.
+2. No GitHub: aba **Actions > Publicar versão > Run workflow**. Escreva as notas da versão (é o texto que aparece no painel do responsável) e clique em **Run workflow**. Esse clique é o "aval": nada chega aos PCs antes dele.
+   - O botão monta o pacote, roda o autoteste e os testes e, se tudo passar, cria a release `vX.Y.Z` com `portao-X.Y.Z.zip` e `manifest.json` (e o pacote completo).
+   - Ele **recusa** publicar uma versão que já existe (aumente o número antes) e só roda a partir da `main`.
+   - Marcando **"Só montar e testar"** ele faz o ensaio completo sem publicar nada.
+3. Nos PCs, o aviso aparece em até 6 horas (ou na hora, com *Verificar agora*) e o responsável instala pelo painel.
+
+Sem o botão (manual): `python tools/empacotar.py` cria em `dist/` os mesmos arquivos. Depois, em *Releases > Draft a new release*, crie a tag `vX.Y.Z` e anexe `portao-X.Y.Z.zip` e `manifest.json` com esses nomes exatos.

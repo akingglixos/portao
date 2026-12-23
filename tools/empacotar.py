@@ -20,7 +20,7 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIST = os.path.join(ROOT, "dist")
-SKIP_DIRS = {"__pycache__", ".git", "dist", ".pytest_cache"}
+SKIP_DIRS = {"__pycache__", ".git", ".github", "dist", ".pytest_cache"}
 
 
 def read_init():
