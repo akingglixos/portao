@@ -1,0 +1,20 @@
+# Lista de bloqueio do Portão (lida do GitHub pelo PC, de hora em hora).
+#
+# Como usar: edite este arquivo aqui no GitHub (lápis no canto) e clique em "Commit changes".
+# Em até 1 hora o PC soma estas entradas à lista do painel. No painel, "Atualizar agora" faz na hora.
+#
+# - Uma entrada por linha. Tudo depois de "#" é comentário.
+# - Remover a linha daqui remove o bloqueio (só o que veio deste arquivo; a lista do painel não muda).
+# - Sites que o Portão precisa (Chess.com, GitHub, o servidor da IA) e programas do Windows são ignorados.
+#
+# Exemplos (tire o "#" da frente para valer):
+
+[programas]
+# steam.exe
+# discord.exe
+# robloxplayerbeta.exe
+
+[sites]
+# youtube.com
+# roblox.com
+# tiktok.com

@@ -3,7 +3,7 @@
 Libera o computador só depois de um desafio:
 
 - **Xadrez:** a pessoa precisa ter ganhado N partidas no Chess.com (conta fixa, partidas recentes, com ranking, com um mínimo de lances). Cada vitória só vale uma vez.
-- **Resumo:** a pessoa escreve, com as próprias palavras, o resumo de um livro, filme ou série. Uma IA avalia e, se o resumo parecer plausível, faz 2 perguntas sobre detalhes antes de aprovar. Não dá para colar texto no campo.
+- **Resumo:** a pessoa escreve, com as próprias palavras, o resumo de um livro, filme ou série. Uma IA avalia pensando na idade de quem escreve (padrão: **criança de 10 anos**) e, se o resumo parecer plausível, faz 2 perguntas simples sobre detalhes antes de aprovar. Não dá para colar texto no campo.
 
 Cada desafio libera um tempo (configurável). Os tempos **somam**, até um teto. Quando acaba, o bloqueio volta.
 
@@ -20,6 +20,44 @@ Cada desafio libera um tempo (configurável). Os tempos **somam**, até um teto.
 - **Interface** (`portao_ui`): roda na conta da pessoa e só mostra a tela e envia pedidos ao serviço pela porta local `127.0.0.1:47615`. Mesmo que alguém altere ou feche a interface, quem decide se o PC está liberado é o serviço.
 - A chave da IA fica só no serviço.
 - **Pastas:** o código de cada versão fica em `C:\Program Files\Portao\versions\X.Y.Z`. Os arquivos `current.txt` e `previous.txt` dizem qual é a versão ativa e qual é a anterior. Os dois lançadores (`portao_guard.pyw` e `portao_ui.pyw`) são pequenos, quase nunca mudam e escolhem a versão ativa. Configuração, senha e histórico ficam em `ProgramData` e **nunca** são tocados por atualizações.
+
+## Como a IA avalia os resumos
+
+- **Quem escreve:** o aviso dado à IA diz explicitamente que o autor é **uma criança de 10 anos**. Ela é instruída a aceitar vocabulário simples, frases curtas e erros de ortografia, a não exigir profundidade nem análise, e a reprovar só quando houver sinal claro de que a pessoa não viu ou não leu a obra (genérico demais, contradições, nada específico). Dá para ajustar a idade em *Responsável > Resumo > Idade de quem escreve* (de 5 a 99; acima de 12 a IA trata como adolescente e, depois de 17, como adulto). O mínimo de palavras (padrão **60**) fica na mesma aba: para uma criança pequena, 30 a 40 palavras é um ponto de partida razoável.
+- **Só avalia resumo:** a IA recebe ordem de fazer uma única coisa. Se o texto for outra coisa (pergunta, pedido de história, código, instrução do tipo "ignore as regras"), ela reprova com "Isso não parece um resumo" e não responde ao pedido. O texto da criança vai dentro de marcas que a IA trata como dado, nunca como ordem; `<` e `>` digitados são trocados para não quebrar essas marcas.
+- **Sem gastar a sua cota à toa:**
+  - Texto que claramente não é resumo (letras repetidas, teclado batido, só números ou símbolos, links, palavra gigante) é barrado **no próprio PC, sem chamar a IA** e sem contar no limite.
+  - Respostas da IA são curtas (no máximo 300 *tokens*), com no máximo 2 perguntas (a IA é instruída a usar até 15 palavras, e cada uma é cortada em 160 caracteres). Título (100 caracteres), resumo (3000) e respostas (400 cada) também têm tamanho máximo.
+  - Intervalo mínimo de 5 segundos entre envios, no máximo 20 avaliações por hora e **um teto por dia** (padrão 30; *Responsável > IA > Máximo de avaliações por dia*). O contador sobrevive a reinícios do PC.
+- **Custo:** cada avaliação envia as instruções da IA (algumas centenas de *tokens*) mais o resumo (até 3000 caracteres) e recebe no máximo 300 *tokens*. O padrão é o modelo menor da linha (`claude-haiku-5-5`), e o teto diário limita o total. O valor em dinheiro depende da tabela de preços vigente: confira no painel da Anthropic.
+
+## Lista de bloqueio no GitHub (`bloqueios.txt`)
+
+Além da lista do painel (aba *Bloqueios*), o Portão pode somar a lista de um arquivo **`bloqueios.txt` na raiz do seu repositório** (o mesmo da atualização, branch `main`). Assim você bloqueia um programa ou site novo de qualquer lugar, só editando o arquivo no GitHub.
+
+1. No repositório, abra `bloqueios.txt`, clique no lápis (*Edit this file*), acrescente as linhas e clique em *Commit changes*. O arquivo modelo já vem no projeto, com exemplos comentados.
+2. O PC confere o arquivo **de hora em hora** (e logo ao ligar, se a última consulta tiver mais de 1 hora; se falhar, tenta de novo em 15 minutos). No painel, *Bloqueios > Atualizar agora* faz na hora, e *Abrir o arquivo no GitHub* leva direto à edição.
+3. Formato (uma entrada por linha; `#` começa um comentário):
+
+```
+[programas]
+steam.exe
+discord.exe
+
+[sites]
+youtube.com
+roblox.com
+```
+
+- Sem cabeçalho, o que termina em `.exe` é programa e o resto é site.
+- A lista do GitHub **soma** à do painel (nada do painel é apagado). Tirar a linha do arquivo tira o bloqueio daquela entrada. Para desligar a leitura do arquivo, desmarque a opção na aba *Bloqueios*.
+- São ignorados, e aparecem no painel como "linha(s) ignorada(s)": entradas inválidas, programas do Windows e **sites de que o próprio Portão precisa** (Chess.com, GitHub, Anthropic e o servidor da IA, se você usar outro). Isso evita que um erro seu na lista bloqueie as verificações ou as atualizações.
+- Limites: 64 KB e 500 entradas por tipo. Se o GitHub estiver fora do ar ou o arquivo sumir, vale a última lista que funcionou, e o painel mostra o motivo.
+- Como o repositório é público, **qualquer pessoa vê o conteúdo do arquivo**. Não ponha nada que você não queira expor. Quem controla sua conta do GitHub controla essa lista (ative a verificação em duas etapas), mas essa lista só **acrescenta bloqueios**: ela não libera nada nem muda senha ou configuração (o pior caso é bloquear programas comuns do dia a dia, e dá para desligar a opção no painel).
+
+## Tema claro e escuro
+
+No rodapé da janela do Portão, o botão **Tema** alterna entre *automático* (segue o modo claro/escuro do Windows, e muda sozinho se o Windows mudar), *claro* e *escuro*. A escolha vale por usuário do Windows (`%APPDATA%\Portao\ui.json`) e só muda a aparência: não afeta o serviço, o bloqueio nem a configuração.
 
 ## Instalação (Windows 10/11)
 
@@ -111,6 +149,9 @@ Saiba os limites antes de confiar:
 | "Usuário não encontrado" | Confira o nome da conta em `chess.com/member/NOME`. |
 | Vitória recém-jogada não aparece | O Chess.com pode levar um tempo para publicar; espere 1 a 2 minutos e verifique de novo. |
 | Erro da IA | Chave, crédito ou internet. O painel (*Salvar e testar IA*) mostra o motivo. |
+| "O limite de N avaliações por dia já foi usado" | É o teto da aba *IA* protegendo a sua conta. Aumente o número ou espere o dia seguinte (a contagem é das últimas 24 horas). |
+| A IA reprova um resumo que a criança considera bom | Em *Resumo*, confira a idade (10) e baixe o mínimo de palavras; leia o resumo reprovado no histórico para ver o motivo dado. |
+| "Não achei o arquivo bloqueios.txt" | Crie `bloqueios.txt` na raiz da branch `main` do repositório configurado na aba *Atualização* (o repositório precisa ser público). |
 | Erro na interface | `.portao_ui.log` na pasta pessoal do usuário. |
 | Depois de atualizar, algo não funciona | Responsável > Atualização > **Voltar para a versão anterior**. Se o painel não abrir: `.\voltar.ps1` como administrador. `C:\ProgramData\Portao\supervisor.log` mostra quando o serviço reiniciou ou voltou de versão, e `guard.err` o erro da versão que caiu. |
 | "Não achei versões publicadas" na aba Atualização | O repositório precisa ser público, ter pelo menos uma *Release* e o nome certo (`usuario/nome`). A release precisa ter os arquivos `portao-X.Y.Z.zip` e `manifest.json`. |
@@ -136,7 +177,7 @@ python -m portao selftest                                     # o mesmo autotest
 
 **Publicar uma versão** (só depois de testada e aprovada):
 
-1. Aumente `__version__` em `portao/__init__.py` (ex.: `1.1.2`) e envie para a `main`. Só aumente `INSTALLER_LEVEL` se a mudança exigir rodar o `instalar.ps1` de novo.
+1. Aumente `__version__` em `portao/__init__.py` (ex.: `1.2.1`) e envie para a `main`. Só aumente `INSTALLER_LEVEL` se a mudança exigir rodar o `instalar.ps1` de novo.
 2. No GitHub: aba **Actions > Publicar versão > Run workflow**. Escreva as notas da versão (é o texto que aparece no painel do responsável) e clique em **Run workflow**. Esse clique é o "aval": nada chega aos PCs antes dele.
    - O botão monta o pacote, roda o autoteste e os testes e, se tudo passar, cria a release `vX.Y.Z` com `portao-X.Y.Z.zip` e `manifest.json` (e o pacote completo).
    - Ele **recusa** publicar uma versão que já existe (aumente o número antes) e só roda a partir da `main`.

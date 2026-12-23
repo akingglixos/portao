@@ -40,12 +40,17 @@ DEFAULT_CONFIG = {
         "avoid_repeat_days": 30,
         "block_paste": True,
         "unlock_minutes": 60,
+        "age": 10,  # idade de quem escreve: o avaliador ajusta a exigência (padrão: criança de 10 anos)
     },
     "ai": {
         "provider": "anthropic",  # "anthropic" | "openai_compatible" (ex.: Ollama local)
         "api_key": "",
         "model": "claude-haiku-5-5",
         "base_url": "http://localhost:11434/v1",
+        "max_per_day": 30,  # teto de avaliações por dia (limita o gasto da sua conta)
+    },
+    "blocklist": {
+        "enabled": True,  # somar a lista do arquivo bloqueios.txt do repositório do GitHub
     },
     "update": {
         "enabled": True,  # verificar sozinho e avisar (instalar sempre exige a senha)
@@ -65,6 +70,8 @@ DEFAULT_STATE = {
     "last_blocked": "",
     "last_seen": 0,
     "last_version": "",
+    "ai_calls": [],  # horários das últimas chamadas à IA (para o limite por hora e por dia)
+    "remote_block": {"checked": 0, "programs": [], "sites": [], "ignored": [], "error": ""},
     "skip_update": "",  # não avisar dessa versão (nem de menores): usada depois de voltar atrás
     "update": {"checked": 0, "latest": "", "notes": "", "zip_url": "", "sha256": "", "level": 1, "error": ""},
 }
@@ -195,6 +202,8 @@ class Store:
             c["min_moves"] = max(0, c["min_moves"])
             s["unlock_minutes"] = max(1, s["unlock_minutes"])
             s["min_words"] = max(10, s["min_words"])
+            s["age"] = max(5, min(s["age"], 99))
+            merged["ai"]["max_per_day"] = max(1, min(merged["ai"]["max_per_day"], 500))
             merged["max_unlock_minutes"] = max(1, merged["max_unlock_minutes"])
             merged["play_window_minutes"] = max(1, merged["play_window_minutes"])
             merged["play_windows_per_day"] = max(1, merged["play_windows_per_day"])
@@ -209,11 +218,18 @@ class Store:
             if not merged["ai"]["base_url"].startswith(("http://", "https://")):
                 warnings.append("O endereço da IA precisa começar com http:// ou https://; mantive o anterior.")
                 merged["ai"]["base_url"] = self.config["ai"]["base_url"]
+            from urllib.parse import urlparse
+
+            from .osops import is_protected_domain
+
+            ai_host = (urlparse(merged["ai"]["base_url"]).hostname or "") if merged["ai"]["provider"] != "anthropic" else ""
             doms = []
             for d in merged["blocked_domains"]:
                 ok = clean_domain(d)
                 if not ok:
                     warnings.append(f"Site ignorado (inválido): {d}")
+                elif is_protected_domain(ok, (ai_host,)):
+                    warnings.append(f"Site ignorado (o Portão precisa dele para funcionar): {ok}")
                 elif ok not in doms:
                     doms.append(ok)
             merged["blocked_domains"] = doms

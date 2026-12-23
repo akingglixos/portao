@@ -29,7 +29,7 @@ def run(expected_version=None):
                     compile(fh.read(), f, "exec")
 
     def imports():
-        for m in ("core", "chess_check", "ai_check", "osops", "client", "updater", "guard"):
+        for m in ("core", "chess_check", "ai_check", "osops", "client", "updater", "blocklist", "theme", "guard"):
             importlib.import_module("portao." + m)
         try:
             import tkinter  # noqa: F401
@@ -44,7 +44,7 @@ def run(expected_version=None):
             raise AssertionError(f"versão do pacote é {__version__}, esperado {expected_version}")
 
     def functional():
-        from . import ai_check, chess_check, osops
+        from . import ai_check, blocklist, chess_check, osops, theme
         from .client import ApiClient
         from .core import Store
         from .guard import Guard, make_server
@@ -60,6 +60,11 @@ def run(expected_version=None):
             assert osops.apply_hosts(["exemplo.com"], hosts) and osops.apply_hosts([], hosts)
             assert chess_check.count_moves("[a \"b\"]\n\n1. e4 e5 2. Nf3 1-0") == 2
             assert ai_check.parse_json('x {"a": 1} y')["a"] == 1
+            assert "criança de 10 anos" in ai_check.system_prompt(10) and not ai_check.screen_text("o menino achou um dragão e cuidou dele até ficar grande")
+            assert ai_check.screen_text("asdf " * 30) and ai_check.screen_text("veja https://exemplo.com")
+            lst = blocklist.parse("[programas]\nsteam.exe\n[sites]\nroblox.com\nchess.com\n")
+            assert lst["programs"] == ["steam.exe"] and lst["sites"] == ["roblox.com"] and len(lst["ignored"]) == 1, lst
+            assert set(theme.LIGHT) == set(theme.DARK) and theme.resolve("dark") == "dark"
             g = Guard(s, ops=_NoOps())
             assert g.status()["ok"]
             server = make_server(g, 0)

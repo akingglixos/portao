@@ -15,11 +15,10 @@ import tkinter.font as tkfont
 import webbrowser
 from tkinter import messagebox, ttk
 
-from . import __version__
+from . import __version__, theme
 from .client import PORT, ApiClient
+from .theme import P
 
-BG, FG, MUTED = "#eef1f6", "#1c2430", "#5b6678"
-RED, GREEN, BLUE = "#b3261e", "#1b7f3b", "#2f5fd0"
 KIND_LABELS = {"Livro": "livro", "Filme": "filme", "Série": "série"}
 CHESS_URL = "https://www.chess.com/play/online"
 FONTS = {}
@@ -48,7 +47,6 @@ def fmt_ts(ts):
 
 
 def setup_style(root):
-    root.configure(bg=BG)
     st = ttk.Style(root)
     if "clam" in st.theme_names():
         st.theme_use("clam")
@@ -61,17 +59,106 @@ def setup_style(root):
     for name, size in (("bold", 11), ("mid", 12), ("h1", 26)):
         FONTS[name] = base.copy()
         FONTS[name].configure(size=size, weight="bold")
-    st.configure(".", background=BG, foreground=FG)
-    st.configure("TNotebook", background=BG, borderwidth=0)
-    st.configure("TNotebook.Tab", padding=(18, 8))
-    st.map("TNotebook.Tab", background=[("selected", "#ffffff")], foreground=[("selected", BLUE)])
-    st.configure("TButton", padding=(14, 7))
-    st.configure("Primary.TButton", background=BLUE, foreground="#ffffff", padding=(18, 9), font=FONTS["bold"])
-    st.map("Primary.TButton", background=[("active", "#244ca8"), ("disabled", "#9db0e0")], foreground=[("disabled", "#ffffff")])
-    st.configure("Muted.TLabel", foreground=MUTED)
-    st.configure("Card.TFrame", background="#ffffff")
-    st.configure("Card.TLabel", background="#ffffff")
-    st.configure("Card.TCheckbutton", background="#ffffff")
+    apply_style(root)
+
+
+def apply_style(root):
+    """(Re)configura todos os estilos com as cores atuais de P. Chamada na abertura e a cada troca de tema."""
+    root.configure(bg=P.bg)
+    st = ttk.Style(root)
+    c = P
+    st.configure(".", background=c.bg, foreground=c.fg, bordercolor=c.edge, darkcolor=c.dark, lightcolor=c.light,
+                 troughcolor=c.trough, selectbackground=c.sel, selectforeground=c.fg, insertcolor=c.fg)
+    st.map(".", background=[("disabled", c.bg), ("active", c.bg)], foreground=[("disabled", c.dis)],
+           selectbackground=[("!focus", c.sel)], selectforeground=[("!focus", c.fg)])
+    st.configure("TNotebook", background=c.bg, borderwidth=0)
+    st.configure("TNotebook.Tab", padding=(18, 8), background=c.tab_off, foreground=c.fg, lightcolor=c.light, bordercolor=c.edge)
+    st.map("TNotebook.Tab", background=[("selected", c.card)], foreground=[("selected", c.blue)], lightcolor=[("selected", c.card)])
+    st.configure("TButton", padding=(14, 7), background=c.btn, foreground=c.fg)
+    st.map("TButton", background=[("disabled", c.btn_off), ("pressed", c.btn_press), ("active", c.btn_hover)],
+           foreground=[("disabled", c.dis)], lightcolor=[("pressed", c.btn_press)], darkcolor=[("pressed", c.btn_press)])
+    st.configure("Primary.TButton", background=c.accent, foreground=c.accent_fg, padding=(18, 9), font=FONTS["bold"])
+    st.map("Primary.TButton", background=[("disabled", c.accent_off), ("pressed", c.accent_hover), ("active", c.accent_hover)],
+           foreground=[("disabled", c.accent_fg)], lightcolor=[("pressed", c.accent_hover)], darkcolor=[("pressed", c.accent_hover)])
+    st.configure("TLabel", background=c.bg, foreground=c.fg)
+    st.configure("Muted.TLabel", foreground=c.muted)
+    st.configure("Card.TFrame", background=c.card)
+    st.configure("Card.TLabel", background=c.card, foreground=c.fg)
+    for name, bg in (("TCheckbutton", c.bg), ("TRadiobutton", c.bg), ("Card.TCheckbutton", c.card)):
+        st.configure(name, background=bg, foreground=c.fg, indicatorbackground=c.field, indicatorforeground=c.fg)
+        st.map(name, background=[("active", bg)], foreground=[("disabled", c.dis)],
+               indicatorbackground=[("disabled", c.btn_off), ("pressed", c.btn_press)], indicatorforeground=[("disabled", c.dis)])
+    st.configure("TEntry", fieldbackground=c.field, foreground=c.fg, insertcolor=c.fg, bordercolor=c.edge)
+    st.map("TEntry", fieldbackground=[("disabled", c.btn_off)], bordercolor=[("focus", c.blue)],
+           lightcolor=[("focus", c.blue)], darkcolor=[("focus", c.blue)])
+    st.configure("TCombobox", fieldbackground=c.field, foreground=c.fg, background=c.btn, arrowcolor=c.arrow, insertcolor=c.fg,
+                 selectbackground=c.field, selectforeground=c.fg, bordercolor=c.edge)
+    st.map("TCombobox", fieldbackground=[("disabled", c.btn_off), ("readonly", c.field)], foreground=[("readonly", c.fg), ("disabled", c.dis)],
+           selectbackground=[("readonly", c.field)], selectforeground=[("readonly", c.fg)],
+           background=[("active", c.btn_hover), ("pressed", c.btn_hover)], arrowcolor=[("disabled", c.dis)])
+    st.configure("Treeview", background=c.field, fieldbackground=c.field, foreground=c.fg, bordercolor=c.edge)
+    st.map("Treeview", background=[("selected", c.sel)], foreground=[("selected", c.fg)])
+    st.configure("Treeview.Heading", background=c.head, foreground=c.fg, bordercolor=c.edge, lightcolor=c.head, darkcolor=c.head)
+    st.map("Treeview.Heading", background=[("active", c.btn_hover)])
+    for name in ("Vertical.TScrollbar", "Horizontal.TScrollbar"):
+        st.configure(name, background=c.thumb, troughcolor=c.trough, arrowcolor=c.arrow, bordercolor=c.edge, lightcolor=c.thumb, darkcolor=c.thumb)
+        st.map(name, background=[("active", c.btn_hover), ("pressed", c.btn_press)])
+    st.configure("TSeparator", background=c.border)
+    # lista que se abre no seletor (Combobox): é um widget comum do Tk, então vem pelo banco de opções
+    root.option_add("*TCombobox*Listbox.background", c.field)
+    root.option_add("*TCombobox*Listbox.foreground", c.fg)
+    root.option_add("*TCombobox*Listbox.selectBackground", c.sel)
+    root.option_add("*TCombobox*Listbox.selectForeground", c.fg)
+
+
+def themed_text(master, **kw):
+    w = tk.Text(master, relief="flat", highlightthickness=1, **kw)
+    style_widget(w)
+    return w
+
+
+def themed_listbox(master, **kw):
+    w = tk.Listbox(master, relief="flat", highlightthickness=1, **kw)
+    style_widget(w)
+    return w
+
+
+def style_widget(w):
+    """Cores de um widget comum do Tk (os do ttk são cobertos por apply_style)."""
+    try:
+        if isinstance(w, (tk.Text, tk.Listbox)):
+            w.configure(bg=P.field, fg=P.fg, selectbackground=P.sel, selectforeground=P.fg,
+                        highlightbackground=P.border, highlightcolor=P.blue)
+            if isinstance(w, tk.Text):
+                w.configure(insertbackground=P.fg, inactiveselectbackground=P.sel)
+        elif isinstance(w, (tk.Tk, tk.Toplevel)):
+            w.configure(bg=P.bg)
+        elif isinstance(w, (ttk.Label, ttk.Checkbutton, ttk.Radiobutton)):
+            cur = str(w.cget("foreground")) if w.winfo_class() == "TLabel" else ""
+            name = P.tone_map().get(cur)
+            if name:  # texto com cor própria (erro, ok, destaque): troca pela mesma cor no tema novo
+                w.configure(foreground=getattr(P, name))
+    except tk.TclError:
+        pass
+
+
+def retheme(root):
+    """Aplica o tema atual a tudo que já está na tela, inclusive janelas abertas (painel, diálogos)."""
+    apply_style(root)
+
+    def walk(w):
+        style_widget(w)
+        if isinstance(w, ttk.Combobox):
+            try:  # a lista suspensa já criada não relê o banco de opções
+                pop = str(root.tk.call("ttk::combobox::PopdownWindow", str(w)))
+                root.tk.call(pop + ".f.l", "configure", "-background", P.field, "-foreground", P.fg,
+                             "-selectbackground", P.sel, "-selectforeground", P.fg)
+            except tk.TclError:
+                pass
+        for ch in w.winfo_children():
+            walk(ch)
+
+    walk(root)
 
 
 def block_paste(widget, allowed):
@@ -88,7 +175,7 @@ class PasswordDialog(tk.Toplevel):
         super().__init__(parent)
         self.result = None
         self.title(title)
-        self.configure(bg=BG)
+        self.configure(bg=P.bg)
         self.transient(parent)
         self.resizable(False, False)
         self.attributes("-topmost", True)
@@ -102,7 +189,7 @@ class PasswordDialog(tk.Toplevel):
             ttk.Label(f, text="Repita:").grid(row=2, column=0, sticky="w", pady=(8, 0))
             self.e2 = ttk.Entry(f, show="*", width=34)
             self.e2.grid(row=3, column=0, pady=3)
-        self.msg = ttk.Label(f, text="", foreground=RED)
+        self.msg = ttk.Label(f, text="", foreground=P.red)
         self.msg.grid(row=4, column=0, sticky="w")
         b = ttk.Frame(f)
         b.grid(row=5, column=0, sticky="e", pady=(10, 0))
@@ -152,6 +239,8 @@ class App:
         self.restarting = False
         self.lock = None  # trava de instância única (a interface fecha antes de se reabrir)
         self.busy = set()
+        self.theme_mode = theme.load_mode()
+        theme.apply(self.theme_mode)
         setup_style(root)
         root.title("Portão")
         root.geometry("860x700")
@@ -189,14 +278,26 @@ class App:
             self.root.after(100, self.drain)
 
     def poll(self):
+        if self.theme_mode == "auto":
+            self.apply_theme()  # acompanha o Windows se ele mudar de claro para escuro
         self.bg(lambda: self.api.status(ui=True), self.on_status)
+
+    def apply_theme(self):
+        if theme.apply(self.theme_mode):
+            retheme(self.root)
+        self.btn_theme.configure(text=f"Tema: {theme.LABELS[self.theme_mode]}")
+
+    def cycle_theme(self):
+        self.theme_mode = theme.next_mode(self.theme_mode)
+        theme.save_mode(self.theme_mode)
+        self.apply_theme()
 
     def on_status(self, st):
         try:
             if st.get("offline"):
                 self.st = {}
                 self.set_fullscreen(False)
-                self.head.configure(text="Sem conexão com o serviço", foreground=RED)
+                self.head.configure(text="Sem conexão com o serviço", foreground=P.red)
                 self.sub.configure(text=st["message"])
                 self.root.deiconify()
             else:
@@ -217,7 +318,7 @@ class App:
         outer = ttk.Frame(r, padding=(28, 22, 28, 12))
         outer.place(relx=0, rely=0, relwidth=1, relheight=1)
         self.outer = outer
-        self.head = ttk.Label(outer, text="Portão", font=FONTS["h1"], foreground=RED)
+        self.head = ttk.Label(outer, text="Portão", font=FONTS["h1"], foreground=P.red)
         self.head.pack(anchor="w")
         self.sub = ttk.Label(outer, text="", style="Muted.TLabel", wraplength=760, justify="left")
         self.sub.pack(anchor="w", pady=(2, 14))
@@ -228,9 +329,11 @@ class App:
         foot = ttk.Frame(outer)
         foot.pack(fill="x", pady=(10, 0))
         ttk.Label(foot, text=f"Portão {__version__}", style="Muted.TLabel").pack(side="left")
-        self.upd_lbl = ttk.Label(foot, text="", foreground=BLUE)
+        self.upd_lbl = ttk.Label(foot, text="", foreground=P.blue)
         self.upd_lbl.pack(side="left", padx=14)
         ttk.Button(foot, text="Responsável", command=self.open_admin).pack(side="right")
+        self.btn_theme = ttk.Button(foot, text=f"Tema: {theme.LABELS[self.theme_mode]}", command=self.cycle_theme)
+        self.btn_theme.pack(side="right", padx=(0, 8))
 
     def card(self, tab_text):
         f = ttk.Frame(self.nb, style="Card.TFrame", padding=22)
@@ -267,7 +370,7 @@ class App:
         self.sum_hint.pack(anchor="w", pady=(12, 4))
         tw = ttk.Frame(f)
         tw.pack(fill="both", expand=True)
-        self.text = tk.Text(tw, height=8, wrap="word", relief="flat", highlightthickness=1, highlightbackground="#c5ccd8", padx=8, pady=6, undo=True)
+        self.text = themed_text(tw, height=8, wrap="word", padx=8, pady=6, undo=True)
         sb = ttk.Scrollbar(tw, command=self.text.yview)
         self.text.configure(yscrollcommand=sb.set)
         self.text.pack(side="left", fill="both", expand=True)
@@ -276,7 +379,7 @@ class App:
         self.text.bind("<KeyRelease>", lambda e: self.count_words())
         bar = ttk.Frame(f, style="Card.TFrame")
         bar.pack(fill="x", pady=(8, 0))
-        self.words = ttk.Label(bar, text="0 palavras", style="Card.TLabel", foreground=MUTED)
+        self.words = ttk.Label(bar, text="0 palavras", style="Card.TLabel", foreground=P.muted)
         self.words.pack(side="left")
         self.btn_send = ttk.Button(bar, text="Enviar resumo", style="Primary.TButton", command=self.summary_send)
         self.btn_send.pack(side="right")
@@ -289,7 +392,7 @@ class App:
         m = tk.Toplevel(self.root)
         m.withdraw()
         m.title("Portão")
-        m.configure(bg=BG)
+        m.configure(bg=P.bg)
         m.resizable(False, False)
         m.protocol("WM_DELETE_WINDOW", lambda: None)
         f = ttk.Frame(m, padding=(14, 10))
@@ -392,18 +495,18 @@ class App:
         el = time.monotonic() - self.st_at
         if not st["locked"]:
             left = st["remaining"] - el
-            self.head.configure(text=f"Liberado  {fmt(left)}", foreground=GREEN)
+            self.head.configure(text=f"Liberado  {fmt(left)}", foreground=P.green)
             self.sub.configure(text="Quando o tempo acabar, o bloqueio volta. Você pode fazer outro desafio antes para acumular mais tempo.")
-            self.mini_lbl.configure(text=f"Liberado: {fmt(left)}", foreground=GREEN)
+            self.mini_lbl.configure(text=f"Liberado: {fmt(left)}", foreground=P.green)
             self.mini_btn.configure(text="Abrir")
         elif st["playing"]:
             left = st["play_remaining"] - el
-            self.head.configure(text=f"Hora de jogar  {fmt(left)}", foreground=BLUE)
+            self.head.configure(text=f"Hora de jogar  {fmt(left)}", foreground=P.blue)
             self.sub.configure(text="Jogue no Chess.com. Quando terminar, volte aqui e clique em \"Verificar minhas vitórias\".")
-            self.mini_lbl.configure(text=f"Jogar: faltam {fmt(left)}", foreground=BLUE)
+            self.mini_lbl.configure(text=f"Jogar: faltam {fmt(left)}", foreground=P.blue)
             self.mini_btn.configure(text="Verificar")
         else:
-            self.head.configure(text="Computador bloqueado", foreground=RED)
+            self.head.configure(text="Computador bloqueado", foreground=P.red)
             self.sub.configure(text=self.notice or "Escolha um desafio abaixo para liberar o uso.")
 
     def every_second(self):
@@ -497,11 +600,11 @@ class App:
         if "chess" in self.busy:
             return
         self.set_busy("chess", self.btn_check, True)
-        self.chess_res.configure(text="Verificando suas partidas no Chess.com...", foreground=MUTED)
+        self.chess_res.configure(text="Verificando suas partidas no Chess.com...", foreground=P.muted)
 
         def done(r):
             self.set_busy("chess", self.btn_check, False)
-            self.chess_res.configure(text=r.get("message", ""), foreground=GREEN if r.get("ok") else RED)
+            self.chess_res.configure(text=r.get("message", ""), foreground=P.green if r.get("ok") else P.red)
             if r.get("ok"):
                 self.poll_soon()
 
@@ -509,7 +612,7 @@ class App:
 
     def play_start(self):
         def done(r):
-            self.chess_res.configure(text=r.get("message", ""), foreground=BLUE if r.get("ok") else RED)
+            self.chess_res.configure(text=r.get("message", ""), foreground=P.blue if r.get("ok") else P.red)
             if r.get("ok"):
                 self.poll_soon()
                 self.root.after(900, lambda: webbrowser.open(CHESS_URL))
@@ -520,14 +623,14 @@ class App:
     def count_words(self):
         n = len(self.text.get("1.0", "end").split())
         need = self.st.get("summary", {}).get("min_words", 0)
-        self.words.configure(text=f"{n} palavras" + (f" (mínimo {need})" if need else ""), foreground=GREEN if n >= need else MUTED)
+        self.words.configure(text=f"{n} palavras" + (f" (mínimo {need})" if need else ""), foreground=P.green if n >= need else P.muted)
 
     def summary_send(self):
         if "sum" in self.busy:
             return
         body = {"kind": KIND_LABELS.get(self.kind.get(), "livro"), "title": self.title_e.get().strip(), "text": self.text.get("1.0", "end").strip()}
         self.set_busy("sum", self.btn_send, True, "Avaliando...")
-        self.sum_res.configure(text="A IA está lendo o seu resumo. Pode levar até 1 minuto.", foreground=MUTED)
+        self.sum_res.configure(text="A IA está lendo o seu resumo. Pode levar até 1 minuto.", foreground=P.muted)
 
         def done(r):
             self.set_busy("sum", self.btn_send, False, "Enviar resumo")
@@ -548,12 +651,12 @@ class App:
             self.sid = r["session_id"]
             self.lock_inputs(True)
             self.show_questions(r["questions"], r.get("message", ""))
-            self.sum_res.configure(text="", foreground=MUTED)
+            self.sum_res.configure(text="", foreground=P.muted)
         elif r.get("ok"):
-            self.finish_summary(r.get("message", "Aprovado!"), GREEN)
+            self.finish_summary(r.get("message", "Aprovado!"), P.green)
             self.poll_soon()
         else:
-            self.sum_res.configure(text=r.get("message", "Não foi possível avaliar."), foreground=RED)
+            self.sum_res.configure(text=r.get("message", "Não foi possível avaliar."), foreground=P.red)
 
     def show_questions(self, questions, intro):
         for w in self.qa_frame.winfo_children():
@@ -562,7 +665,7 @@ class App:
         ttk.Label(self.qa_frame, text=intro or "Quase lá! Responda estas perguntas sobre a história:", style="Card.TLabel", wraplength=700, justify="left").pack(anchor="w", pady=(10, 4))
         for i, q in enumerate(questions, 1):
             ttk.Label(self.qa_frame, text=f"{i}. {q}", style="Card.TLabel", wraplength=700, justify="left", font=FONTS["bold"]).pack(anchor="w", pady=(6, 2))
-            box = tk.Text(self.qa_frame, height=3, wrap="word", relief="flat", highlightthickness=1, highlightbackground="#c5ccd8", padx=8, pady=4)
+            box = themed_text(self.qa_frame, height=3, wrap="word", padx=8, pady=4)
             box.pack(fill="x")
             block_paste(box, lambda: not self.st.get("summary", {}).get("block_paste", True))
             self.qa_boxes.append(box)
@@ -580,13 +683,13 @@ class App:
         def done(r):
             self.set_busy("ans", self.btn_ans, False, "Enviar respostas")
             if r.get("ok"):
-                self.finish_summary(r.get("message", "Aprovado!"), GREEN)
+                self.finish_summary(r.get("message", "Aprovado!"), P.green)
                 self.poll_soon()
             elif r.get("decision") == "reject" or "expirou" in r.get("message", ""):
                 self.reset_summary_form()
-                self.sum_res.configure(text=(r.get("message") or "Reprovado.") + " Escreva um novo resumo para tentar de novo.", foreground=RED)
+                self.sum_res.configure(text=(r.get("message") or "Reprovado.") + " Escreva um novo resumo para tentar de novo.", foreground=P.red)
             else:
-                self.sum_res.configure(text=r.get("message", "Erro."), foreground=RED)  # erro temporário: pode reenviar
+                self.sum_res.configure(text=r.get("message", "Erro."), foreground=P.red)  # erro temporário: pode reenviar
 
         self.bg(lambda: self.api.call("/api/summary/answer", body), done)
 
@@ -672,7 +775,7 @@ class AdminWindow:
         self.top = tk.Toplevel(app.root)
         t = self.top
         t.title("Portão - Responsável")
-        t.configure(bg=BG)
+        t.configure(bg=P.bg)
         t.geometry("820x680")
         t.attributes("-topmost", True)
         t.protocol("WM_DELETE_WINDOW", self.close)
@@ -719,8 +822,8 @@ class AdminWindow:
     def check(self, parent, r, label, key, value):
         ttk.Checkbutton(parent, text=label, variable=self.var(key, value, "bool")).grid(row=r, column=0, columnspan=3, sticky="w", pady=4)
 
-    def say(self, msg, color=MUTED):
-        self.status.configure(text=msg, foreground=color)
+    def say(self, msg, color=None):
+        self.status.configure(text=msg, foreground=color or P.muted)
 
     def call(self, path, extra=None, cb=None, busy="Aguarde..."):
         body = {"password": self.app.pw, **(extra or {})}
@@ -729,7 +832,7 @@ class AdminWindow:
         def done(r):
             if not self.alive:  # a janela já foi fechada
                 return
-            self.say(r.get("message", ""), GREEN if r.get("ok") else RED)
+            self.say(r.get("message", ""), P.green if r.get("ok") else P.red)
             if cb:
                 cb(r)
 
@@ -780,8 +883,9 @@ class AdminWindow:
         self.field(f, 1, "Mínimo de palavras", "summary.min_words", k["min_words"])
         self.field(f, 2, "Libera por (min)", "summary.unlock_minutes", k["unlock_minutes"])
         self.field(f, 3, "Não repetir a mesma obra por (dias)", "summary.avoid_repeat_days", k["avoid_repeat_days"], hint="0 = pode repetir")
-        self.check(f, 4, "A IA faz 2 perguntas de acompanhamento antes de aprovar (muito mais difícil enganar)", "summary.followup", k["followup"])
-        self.check(f, 5, "Bloquear colar texto no campo do resumo", "summary.block_paste", k["block_paste"])
+        self.field(f, 4, "Idade de quem escreve (anos)", "summary.age", k["age"], hint="a IA avalia pensando nessa idade (10 = criança de 10 anos)")
+        self.check(f, 5, "A IA faz 2 perguntas de acompanhamento antes de aprovar (muito mais difícil enganar)", "summary.followup", k["followup"])
+        self.check(f, 6, "Bloquear colar texto no campo do resumo", "summary.block_paste", k["block_paste"])
 
     def build_ai(self, c):
         k = c["ai"]
@@ -794,7 +898,8 @@ class AdminWindow:
         self.field(f, 4, "Chave de API", "ai.api_key", "", width=34, show="*", hint="já salva" if k.get("api_key_set") else "ainda não salva")
         ttk.Label(f, text="(deixe vazio para manter a chave atual)", style="Muted.TLabel").grid(row=5, column=1, sticky="w")
         self.field(f, 6, "Endereço (só compatível OpenAI)", "ai.base_url", k["base_url"], width=34)
-        ttk.Button(f, text="Salvar e testar IA", command=lambda: self.save(then=self.test_ai)).grid(row=7, column=1, sticky="w", pady=14)
+        self.field(f, 7, "Máximo de avaliações por dia", "ai.max_per_day", k["max_per_day"], hint="protege o seu limite e o custo")
+        ttk.Button(f, text="Salvar e testar IA", command=lambda: self.save(then=self.test_ai)).grid(row=8, column=1, sticky="w", pady=14)
 
     def build_blocks(self, c):
         f = self.tab("Bloqueios")
@@ -802,8 +907,8 @@ class AdminWindow:
         f.rowconfigure(1, weight=1)
         ttk.Label(f, text="Programas (um por linha)\nex.: discord.exe, steam.exe", font=FONTS["bold"]).grid(row=0, column=0, sticky="w")
         ttk.Label(f, text="Sites (um por linha)\nex.: youtube.com, tiktok.com", font=FONTS["bold"]).grid(row=0, column=1, sticky="w", padx=(12, 0))
-        self.procs = tk.Text(f, width=30, height=14, relief="flat", highlightthickness=1, highlightbackground="#c5ccd8", padx=6, pady=4)
-        self.doms = tk.Text(f, width=30, height=14, relief="flat", highlightthickness=1, highlightbackground="#c5ccd8", padx=6, pady=4)
+        self.procs = themed_text(f, width=30, height=9, padx=6, pady=4)
+        self.doms = themed_text(f, width=30, height=9, padx=6, pady=4)
         self.procs.grid(row=1, column=0, sticky="nsew", pady=6)
         self.doms.grid(row=1, column=1, sticky="nsew", pady=6, padx=(12, 0))
         self.procs.insert("1.0", "\n".join(c["blocked_processes"]))
@@ -814,6 +919,16 @@ class AdminWindow:
             "(subdomínios, como m.site.com, precisam ser listados). Programas do Windows são protegidos e não podem entrar na lista.",
             style="Muted.TLabel", wraplength=740, justify="left",
         ).grid(row=2, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        ttk.Separator(f).grid(row=3, column=0, columnspan=2, sticky="we", pady=10)
+        self.check(f, 4, "Somar a lista do arquivo bloqueios.txt do GitHub (a mesma conta da aba Atualização)", "blocklist.enabled", c["blocklist"]["enabled"])
+        self.bl_info = {}
+        self.bl_lbl = ttk.Label(f, text="", wraplength=740, justify="left")
+        self.bl_lbl.grid(row=5, column=0, columnspan=2, sticky="w")
+        row = ttk.Frame(f)
+        row.grid(row=6, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        ttk.Button(row, text="Atualizar agora", command=lambda: self.save(then=self.blocklist_refresh)).pack(side="left", padx=(0, 10))
+        ttk.Button(row, text="Abrir o arquivo no GitHub", command=self.blocklist_open).pack(side="left")
+        self.load_blocklist()
 
     def build_history(self):
         f = self.tab("Histórico")
@@ -830,9 +945,9 @@ class AdminWindow:
         f = self.tab("Resumos aprovados")
         f.columnconfigure(1, weight=1)
         f.rowconfigure(0, weight=1)
-        self.sum_list = tk.Listbox(f, width=34, exportselection=False)
+        self.sum_list = themed_listbox(f, width=34, exportselection=False)
         self.sum_list.grid(row=0, column=0, sticky="ns")
-        self.sum_view = tk.Text(f, wrap="word", state="disabled", relief="flat", highlightthickness=1, highlightbackground="#c5ccd8", padx=8, pady=6)
+        self.sum_view = themed_text(f, wrap="word", state="disabled", padx=8, pady=6)
         self.sum_view.grid(row=0, column=1, sticky="nsew", padx=(10, 0))
         self.sum_data = []
         self.sum_list.bind("<<ListboxSelect>>", self.show_summary)
@@ -852,7 +967,7 @@ class AdminWindow:
         self.check(f, 3, "Verificar sozinho a cada 6 horas e avisar (instalar sempre pede esta senha)", "update.enabled", k["enabled"])
         self.upd_banner = ttk.Label(f, text="", wraplength=720, justify="left", font=FONTS["bold"])
         self.upd_banner.grid(row=4, column=0, columnspan=3, sticky="w", pady=(10, 4))
-        self.notes = tk.Text(f, height=9, wrap="word", state="disabled", relief="flat", highlightthickness=1, highlightbackground="#c5ccd8", padx=8, pady=6)
+        self.notes = themed_text(f, height=9, wrap="word", state="disabled", padx=8, pady=6)
         self.notes.grid(row=5, column=0, columnspan=3, sticky="nsew")
         row = ttk.Frame(f)
         row.grid(row=6, column=0, columnspan=3, sticky="w", pady=(10, 0))
@@ -864,6 +979,42 @@ class AdminWindow:
         self.load_update()
 
     # -- ações
+    def load_blocklist(self):
+        def short(items):
+            text = ", ".join(items) or "nenhum"
+            return text if len(text) <= 110 else text[:107] + "..."
+
+        def fill(r):
+            if not r.get("ok"):
+                return
+            self.bl_info = r
+            if not r["enabled"]:
+                self.bl_lbl.configure(text="Desligado: só vale a lista acima.", foreground=P.muted)
+            elif not r["repo"]:
+                self.bl_lbl.configure(text="Informe o repositório (usuario/nome) na aba Atualização e salve para usar o arquivo bloqueios.txt.", foreground=P.muted)
+            else:
+                lines = []
+                if r["checked"]:
+                    lines.append(f"Do GitHub (verificado em {fmt_ts(r['checked'])}): programas: {short(r['programs'])}. Sites: {short(r['sites'])}.")
+                else:
+                    lines.append("Ainda não consultei o GitHub.")
+                if r["ignored"]:
+                    lines.append(f"{len(r['ignored'])} linha(s) ignorada(s). Primeira: {r['ignored'][0]}")
+                if r["error"]:
+                    lines.append(r["error"])
+                self.bl_lbl.configure(text="\n".join(lines), foreground=P.red if r["error"] else P.fg)
+
+        self.call("/api/admin/blocklist", cb=fill, busy="")
+
+    def blocklist_refresh(self):
+        self.call("/api/admin/blocklist_refresh", cb=lambda r: self.load_blocklist(), busy="Lendo o arquivo no GitHub...")
+
+    def blocklist_open(self):
+        url = self.bl_info.get("edit_url")
+        if not url:
+            return self.say("Informe o repositório (usuario/nome) na aba Atualização e salve.", P.red)
+        webbrowser.open(url)
+
     def load_update(self):
         def fill(r):
             if not r.get("ok"):
@@ -872,15 +1023,15 @@ class AdminWindow:
             self.ver_lbl.configure(text=f"Versão instalada: {r['current']}")
             self.prev_lbl.configure(text=(f"Versão anterior guardada: {r['previous']} (dá para voltar a ela com um clique)" if r["previous"] else "Nenhuma versão anterior guardada ainda."))
             if r["available"] and r["needs_reinstall"]:
-                text, color = f"A versão {r['latest']} existe, mas precisa do instalador (instalar.ps1) como administrador.", RED
+                text, color = f"A versão {r['latest']} existe, mas precisa do instalador (instalar.ps1) como administrador.", P.red
             elif r["available"]:
-                text, color = f"Atualização disponível: versão {r['latest']}", BLUE
+                text, color = f"Atualização disponível: versão {r['latest']}", P.blue
             elif r["error"]:
-                text, color = r["error"], RED
+                text, color = r["error"], P.red
             elif r["checked"]:
-                text, color = f"Você está na versão mais recente (verificado em {fmt_ts(r['checked'])}).", GREEN
+                text, color = f"Você está na versão mais recente (verificado em {fmt_ts(r['checked'])}).", P.green
             else:
-                text, color = "Ainda não verificado." + ("" if r["can_install"] else " (A atualização só funciona na instalação do Windows.)"), MUTED
+                text, color = "Ainda não verificado." + ("" if r["can_install"] else " (A atualização só funciona na instalação do Windows.)"), P.muted
             self.upd_banner.configure(text=text, foreground=color)
             self.notes.configure(state="normal")
             self.notes.delete("1.0", "end")
@@ -962,8 +1113,11 @@ class AdminWindow:
             "summary": {
                 "enabled": g("summary.enabled"), "min_words": g("summary.min_words"), "unlock_minutes": g("summary.unlock_minutes"),
                 "avoid_repeat_days": g("summary.avoid_repeat_days"), "followup": g("summary.followup"), "block_paste": g("summary.block_paste"),
+                "age": g("summary.age"),
             },
-            "ai": {"provider": g("ai.provider"), "model": g("ai.model"), "api_key": g("ai.api_key"), "base_url": g("ai.base_url")},
+            "ai": {"provider": g("ai.provider"), "model": g("ai.model"), "api_key": g("ai.api_key"), "base_url": g("ai.base_url"),
+                   "max_per_day": g("ai.max_per_day")},
+            "blocklist": {"enabled": g("blocklist.enabled")},
             "update": {"enabled": g("update.enabled"), "repo": g("update.repo")},
         }
 

@@ -185,20 +185,23 @@ class FakeAI:
     def __init__(self):
         self.mode = "followup"
         self.calls = 0
+        self.ages = []
 
     def configured(self, cfg):
         return True
 
-    def judge_summary(self, cfg, kind, title, text, followup):
+    def judge_summary(self, cfg, kind, title, text, followup, age=10):
         self.calls += 1
+        self.ages.append(age)
         if "rejeitar" in text:
             return {"decision": "reject", "feedback": "Vago.", "questions": []}
         if followup:
             return {"decision": "followup", "feedback": "", "questions": ["Quem é o vilão?", "Como termina?"]}
         return {"decision": "approve", "feedback": "Boa!", "questions": []}
 
-    def judge_answers(self, cfg, kind, title, text, qa):
+    def judge_answers(self, cfg, kind, title, text, qa, age=10):
         self.calls += 1
+        self.ages.append(age)
         ok = all("certo" in a for _, a in qa)
         return {"decision": "approve" if ok else "reject", "feedback": "ok" if ok else "não bateu"}
 
@@ -318,7 +321,8 @@ class GuardApi(unittest.TestCase):
 
     # -- resumo
     def words(self, n=15, extra=""):
-        return " ".join(["palavra"] * n) + " " + extra
+        syl = ["ma", "ne", "ri", "to", "lu", "ba"]  # palavras diferentes entre si (o filtro local barra texto repetido)
+        return " ".join(syl[i % 6] + syl[(i // 6) % 6] + syl[(i // 36) % 6] + "a" for i in range(n)) + " " + extra
 
     def test_summary_followup_flow(self):
         r = self.api.call("/api/summary/start", {"kind": "livro", "title": "Dom Casmurro", "text": self.words()})

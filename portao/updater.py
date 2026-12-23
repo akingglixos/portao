@@ -38,6 +38,10 @@ class UpdateError(Exception):
     pass
 
 
+class NotFound(UpdateError):
+    """O GitHub respondeu 404 (nome errado, repositório privado ou arquivo que não existe)."""
+
+
 class CurlFailed(UpdateError):
     """O curl do Windows não conseguiu nem chegar ao GitHub (diferente de receber um 404, por exemplo)."""
 
@@ -109,7 +113,7 @@ def rollback(r=None):
 # ---------------------------------------------------------------- rede
 def _http_status_error(code):
     if code == 404:
-        return UpdateError("Não achei versões publicadas nesse repositório (nome errado, privado ou sem nenhuma versão).")
+        return NotFound("Não achei versões publicadas nesse repositório (nome errado, privado ou sem nenhuma versão).")
     if code in (403, 429):
         return UpdateError("O GitHub limitou as consultas por agora. Tente de novo mais tarde.")
     return UpdateError(f"Erro do GitHub (HTTP {code}).")
@@ -155,7 +159,7 @@ def curl_get(exe, url, limit, timeout, accept):
         raise CurlFailed(f"não rodou ({type(e).__name__})") from e
     if p.returncode == 0:
         if len(p.stdout) > limit:
-            raise UpdateError("O arquivo da atualização é grande demais.")
+            raise UpdateError("O arquivo baixado é grande demais.")
         return p.stdout
     text = p.stderr.decode("utf-8", "replace").strip().replace("\n", " ")
     m = re.search(r"error: (\d{3})", text)
@@ -175,7 +179,7 @@ def http_get(url, limit, timeout=25, accept="*/*"):
                     break
                 size += len(b)
                 if size > limit:
-                    raise UpdateError("O arquivo da atualização é grande demais.")
+                    raise UpdateError("O arquivo baixado é grande demais.")
                 chunks.append(b)
             return b"".join(chunks)
     except urllib.error.HTTPError as e:

@@ -8,13 +8,15 @@ Faz três coisas:
 import copy
 import json
 import os
+import re
 import sys
 import threading
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse
 
-from . import INSTALLER_LEVEL, __version__, ai_check, chess_check, osops, updater
+from . import INSTALLER_LEVEL, __version__, ai_check, blocklist, chess_check, osops, updater
 from .client import PORT
 from .core import Store, data_dir
 
@@ -28,6 +30,8 @@ AI_GAP = 5
 RESTART_CODE = 75  # o supervisor reinicia o serviço (depois de atualizar ou voltar versão)
 PORT_BUSY_CODE = 3  # a porta está ocupada: não é falha da versão, o supervisor só espera
 UPDATE_EVERY = 6 * 3600
+BLOCKLIST_EVERY = 3600  # lista do GitHub: confere de hora em hora (se falhar, tenta de novo em 15 min)
+BLOCKLIST_RETRY = 900
 
 
 class ApiError(Exception):
@@ -53,7 +57,8 @@ class Guard:
         self.hosts_path = hosts_path
         self.sessions = {}
         self.fail_times = []
-        self.ai_calls = []
+        self.ai_calls = [t for t in self.store.state.get("ai_calls", []) if isinstance(t, (int, float))]
+        self._bl_try = 0.0
         self.chess_last = 0.0
         self.chess_lock = threading.Lock()
         self.auth_lock = threading.Lock()
@@ -106,18 +111,20 @@ class Guard:
         locked = s.locked(now) and not s.playing(now)
         self.enforce(locked, now)
         self.maybe_check_updates(now)
+        self.maybe_refresh_blocklist(now)
 
     def enforce(self, locked, now):
         s, c = self.store, self.store.config
+        procs, doms = self.effective_blocks()
         if locked:
-            killed = self.ops.kill_blocked(c["blocked_processes"])
+            killed = self.ops.kill_blocked(procs)
             if killed:
                 with s.lock:
                     s.state["blocked_hits"] += len(killed)
                     s.state["last_blocked"] = killed[0]
                     s.save_state()
         try:
-            if self.ops.apply_hosts(c["blocked_domains"] if locked else [], self.hosts_path):
+            if self.ops.apply_hosts(doms if locked else [], self.hosts_path):
                 self.ops.flush_dns()
         except OSError:
             pass  # sem permissão (guard não está como administrador): o log do serviço já mostra
@@ -140,13 +147,19 @@ class Guard:
                 err(403, "Senha incorreta.")
 
     def ai_budget(self, now, gap=AI_GAP):
-        """Limita o gasto com a IA: intervalo mínimo entre envios e teto por hora."""
-        self.ai_calls = [t for t in self.ai_calls if now - t < 3600]
+        """Limita o gasto com a IA: intervalo mínimo entre envios, teto por hora e teto por dia (da sua conta)."""
+        self.ai_calls = [t for t in self.ai_calls if now - t < 86400]
         if gap and self.ai_calls and now - self.ai_calls[-1] < gap:
             err(429, "Calma, espere alguns segundos antes de enviar de novo.")
-        if len(self.ai_calls) >= AI_PER_HOUR:
+        if len([t for t in self.ai_calls if now - t < 3600]) >= AI_PER_HOUR:
             err(429, "Limite de avaliações por hora atingido. Tente mais tarde.")
+        per_day = self.store.config["ai"]["max_per_day"]
+        if len(self.ai_calls) >= per_day:
+            err(429, f"O limite de {per_day} avaliações por dia já foi usado. Tente amanhã.")
         self.ai_calls.append(now)
+        with self.store.lock:
+            self.store.state["ai_calls"] = self.ai_calls[-500:]
+            self.store.save_state()
 
     # ------------------------------------------------------------------ desafio: xadrez
     def chess_check(self, now=None):
@@ -200,21 +213,24 @@ class Guard:
         if not self.ai.configured(s.config["ai"]):
             err(400, "A IA ainda não foi configurada pelo responsável.")
         kind = str(body.get("kind", "")).lower()
-        title = str(body.get("title", "")).strip()[:150]
-        text = str(body.get("text", "")).strip()[:6000]
+        title = str(body.get("title", "")).strip()[: ai_check.MAX_TITLE]
+        text = str(body.get("text", "")).strip()[: ai_check.MAX_TEXT]
         if kind not in KINDS:
             err(400, "Escolha se é livro, filme ou série.")
-        if len(title) < 2:
+        if len(title) < 2 or not re.search(r"\w", title):
             err(400, "Escreva o título.")
         words = len(text.split())
         if words < cfg["min_words"]:
             err(400, f"Escreva pelo menos {cfg['min_words']} palavras (você escreveu {words}).")
+        bad = ai_check.screen_text(text)  # lixo e links são barrados aqui, sem gastar chamada da IA
+        if bad:
+            err(400, bad)
         used = s.text_used(title, text, cfg["avoid_repeat_days"], now)
         if used:
             err(400, used)
         self.ai_budget(now)
         try:
-            res = self.ai.judge_summary(s.config["ai"], kind, title, text, cfg["followup"])
+            res = self.ai.judge_summary(s.config["ai"], kind, title, text, cfg["followup"], age=cfg["age"])
         except ai_check.AIError as e:
             err(502, str(e))
         if res["decision"] == "reject":
@@ -238,13 +254,17 @@ class Guard:
         qs = sess["questions"]
         if not isinstance(answers, list) or len(answers) != len(qs):
             err(400, "Responda todas as perguntas.")
-        answers = [str(a).strip()[:1500] for a in answers]
+        answers = [str(a).strip()[: ai_check.MAX_ANSWER] for a in answers]
         if any(len(a) < 3 for a in answers):
             err(400, "Responda todas as perguntas com pelo menos uma frase curta.")
+        for a in answers:
+            bad = ai_check.screen_answer(a)  # teclado batido e links não gastam chamada da IA
+            if bad:
+                err(400, bad)
         self.ai_budget(now, gap=0)  # responder logo após o envio é normal; só vale o teto por hora
         qa = list(zip(qs, answers))
         try:
-            res = self.ai.judge_answers(s.config["ai"], sess["kind"], sess["title"], sess["text"], qa)
+            res = self.ai.judge_answers(s.config["ai"], sess["kind"], sess["title"], sess["text"], qa, age=s.config["summary"]["age"])
         except ai_check.AIError as e:
             err(502, str(e))  # a etapa continua valendo para tentar de novo
         self.sessions.pop(str(body.get("session_id")), None)  # uma única tentativa por etapa
@@ -380,6 +400,73 @@ class Guard:
         except ApiError:
             pass  # o motivo fica em state["update"]["error"] e aparece no painel
 
+    # ------------------------------------------------------------------ lista de bloqueio do GitHub
+    def _protected_hosts(self):
+        """Endereços de que o Portão depende além dos fixos: o servidor da IA, se não for a Anthropic."""
+        c = self.store.config["ai"]
+        return (urlparse(c["base_url"]).hostname or "",) if c["provider"] != "anthropic" else ()
+
+    def effective_blocks(self):
+        """Lista que vale de verdade: a do painel mais a do GitHub (se ligada), sem o que o Portão não pode bloquear."""
+        c, st = self.store.config, self.store.state
+        procs, doms = list(c["blocked_processes"]), list(c["blocked_domains"])
+        if c["blocklist"]["enabled"]:
+            rb = st["remote_block"]
+            procs += [p for p in rb["programs"] if p not in procs]
+            doms += [d for d in rb["sites"] if d not in doms]
+        extra = self._protected_hosts()
+        return [p for p in procs if p not in osops.PROTECTED], [d for d in doms if not osops.is_protected_domain(d, extra)]
+
+    def blocklist_info(self):
+        s = self.store
+        repo, rb = s.config["update"]["repo"], s.state["remote_block"]
+        valid = bool(updater.REPO_RE.match(repo or ""))
+        return {
+            "ok": True, "enabled": s.config["blocklist"]["enabled"], "repo": repo, "file": blocklist.FILE,
+            "checked": rb["checked"], "programs": rb["programs"], "sites": rb["sites"], "ignored": rb["ignored"], "error": rb["error"],
+            "view_url": blocklist.view_url(repo) if valid else "", "edit_url": blocklist.edit_url(repo) if valid else "",
+        }
+
+    def blocklist_refresh(self, now=None):
+        now = now or time.time()
+        s = self.store
+        repo = s.config["update"]["repo"]
+        if not repo:
+            err(400, "Informe o repositório (usuario/nome) na aba Atualização e salve.")
+        try:
+            res = blocklist.fetch(repo, self.get, self._protected_hosts())
+        except updater.UpdateError as e:
+            with s.lock:
+                s.state["remote_block"]["error"] = str(e)
+                s.save_state()
+            err(502, str(e))
+        with s.lock:
+            old = s.state["remote_block"]
+            changed = (old["programs"], old["sites"]) != (res["programs"], res["sites"])
+            s.state["remote_block"] = {"checked": int(now), "programs": res["programs"], "sites": res["sites"], "ignored": res["ignored"], "error": ""}
+            s.save_state()
+            if changed:
+                s.log("lista", True, f"lista do GitHub atualizada: {len(res['programs'])} programas, {len(res['sites'])} sites", now)
+        msg = f"Lista do GitHub: {len(res['programs'])} programa(s) e {len(res['sites'])} site(s)."
+        if res["ignored"]:
+            msg += f" {len(res['ignored'])} linha(s) ignorada(s)."
+        return {"ok": True, "message": msg}
+
+    def maybe_refresh_blocklist(self, now):
+        c = self.store.config
+        if not (c["blocklist"]["enabled"] and c["update"]["repo"]):
+            return
+        if now - self.store.state["remote_block"]["checked"] < BLOCKLIST_EVERY or now - self._bl_try < BLOCKLIST_RETRY:
+            return
+        self._bl_try = now
+        threading.Thread(target=self._bg_blocklist, daemon=True).start()
+
+    def _bg_blocklist(self):
+        try:
+            self.blocklist_refresh()
+        except ApiError:
+            pass  # o motivo fica em state["remote_block"]["error"] e aparece no painel
+
     # ------------------------------------------------------------------ painel do responsável
     def public_config(self):
         c = copy.deepcopy(self.store.config)
@@ -512,6 +599,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, g.admin_test_ai())
                 if path == "/api/admin/test_chess":
                     return self._send(200, g.admin_test_chess(body))
+                if path == "/api/admin/blocklist":
+                    return self._send(200, g.blocklist_info())
+                if path == "/api/admin/blocklist_refresh":
+                    return self._send(200, g.blocklist_refresh())
                 if path == "/api/admin/update_info":
                     return self._send(200, g.update_info())
                 if path == "/api/admin/update_check":

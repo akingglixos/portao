@@ -24,6 +24,9 @@ PROTECTED = {
     "init", "systemd", "python", "python3", "bash", "sh",
 }
 
+# Sites que o próprio Portão usa (xadrez, atualização, lista do GitHub, IA): bloqueá-los quebraria o programa.
+PROTECTED_DOMAINS = ("chess.com", "github.com", "githubusercontent.com", "anthropic.com")
+
 BEGIN = "# >>> PORTAO INICIO (gerenciado automaticamente, nao edite) >>>"
 END = "# <<< PORTAO FIM <<<"
 _OURS = re.compile(r"^\s*(0\.0\.0\.0|::1)\s+\S+\s*$")
@@ -39,6 +42,12 @@ def clean_domain(d):
     if d.startswith("www."):
         d = d[4:]
     return d if _DOMAIN.match(d) else ""
+
+
+def is_protected_domain(d, extra=()):
+    """True se bloquear esse site quebraria o Portão (o domínio ou um subdomínio dele)."""
+    d = (d or "").strip().lower()
+    return any(d == h or d.endswith("." + h) for h in (*PROTECTED_DOMAINS, *[x for x in extra if x]))
 
 
 def clean_process(p):

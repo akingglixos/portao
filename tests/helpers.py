@@ -60,7 +60,7 @@ class FakeGitHub:
             if len(self.files[url]) > limit:
                 raise updater.UpdateError("O arquivo da atualização é grande demais.")
             return self.files[url]
-        raise updater.UpdateError("404")
+        raise updater.NotFound("404")
 
 
 def make_root(current="1.1.0", previous=None):

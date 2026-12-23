@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import FakeGitHub, make_root  # noqa: E402
 from test_all import FakeAI, FakeOps, game  # noqa: E402
 
-from portao import __version__, ui, updater  # noqa: E402
+from portao import __version__, blocklist, theme, ui, updater  # noqa: E402
 from portao.client import ApiClient  # noqa: E402
 from portao.core import Store  # noqa: E402
 from portao.guard import Guard, make_server  # noqa: E402
@@ -64,6 +64,7 @@ check.failed = 0
 
 def main():
     d = tempfile.mkdtemp()
+    os.environ["PORTAO_UI_PREFS"] = os.path.join(d, "ui_prefs.json")  # o teste nunca mexe na preferência de verdade
     store = Store(d)
     store.set_password("senha-forte")
     store.update_config({
@@ -154,6 +155,54 @@ def main():
     check(pump(root, lambda: bool(warned)), "avisos mostrados ao responsável")
     a.nb.select(4)
     shot(root, "8_admin_bloqueios")
+
+    # --- lista de bloqueio do GitHub, idade e limite diário (campos novos do painel)
+    gh.files[blocklist.raw_url("dono/portao")] = b"[programas]\nsteam.exe\n[sites]\nroblox.com\nyoutube.com\nchess.com\n"
+    a.v["update.repo"].set("dono/portao")
+    a.v["summary.age"].set("8")
+    a.v["ai.max_per_day"].set("12")
+    a.save(then=a.blocklist_refresh)
+    check(pump(root, lambda: "roblox.com" in a.bl_lbl.cget("text"), 10), f"lista do GitHub aparece no painel: {a.bl_lbl.cget('text')!r}")
+    check("ignorada" in a.bl_lbl.cget("text"), "linhas ignoradas (chess.com) são avisadas")
+    check(store.config["summary"]["age"] == 8 and store.config["ai"]["max_per_day"] == 12, "idade e limite diário salvos pelo painel")
+    procs, doms = guard.effective_blocks()
+    check("steam.exe" in procs and "roblox.com" in doms and "chess.com" not in doms, "lista do GitHub soma à do painel, sem sites protegidos")
+    opened = []
+    ui.webbrowser.open = lambda u: opened.append(u)
+    a.blocklist_open()
+    check(opened == ["https://github.com/dono/portao/edit/main/bloqueios.txt"], f"botão abre o arquivo para editar: {opened}")
+    shot(root, "17_admin_bloqueios_github")
+    a.nb.select(2)
+    shot(root, "18_admin_resumo")
+    a.nb.select(3)
+    shot(root, "19_admin_ia")
+    a.nb.select(4)
+
+    # --- tema: claro -> escuro (janelas abertas também mudam) e a escolha é lembrada
+    check(app.btn_theme.cget("text") == "Tema: automático" and theme.P.name == "light", "começa no automático (claro neste sistema)")
+    app.btn_theme.invoke()
+    check(app.theme_mode == "light" and app.btn_theme.cget("text") == "Tema: claro", "1º clique: claro")
+    app.btn_theme.invoke()
+    root.update()
+    D = theme.DARK
+    check(app.theme_mode == "dark" and theme.P.name == "dark" and app.btn_theme.cget("text") == "Tema: escuro", "2º clique: escuro")
+    check(root.cget("bg") == D["bg"] and a.top.cget("bg") == D["bg"] and app.mini.cget("bg") == D["bg"], "janelas (principal, painel, contador) trocam de fundo")
+    check(app.text.cget("bg") == D["field"] and a.procs.cget("bg") == D["field"] and a.notes.cget("bg") == D["field"], "campos de texto trocam de cor")
+    check(str(app.head.cget("foreground")) == D["red"], f"título vermelho vira o vermelho do tema escuro: {app.head.cget('foreground')}")
+    check(str(a.bl_lbl.cget("foreground")) == D["fg"] and str(app.words.cget("foreground")) in (D["muted"], D["green"]), "textos com cor própria acompanham")
+    st = ui.ttk.Style(root)
+    check(st.lookup("TButton", "background") == D["btn"] and st.lookup("Primary.TButton", "background") == D["accent"], "estilos dos botões")
+    check(st.lookup("Card.TFrame", "background") == D["card"] and st.lookup("Treeview", "fieldbackground") == D["field"], "cartões e tabela")
+    check(theme.load_mode() == "dark", "escolha salva para a próxima abertura")
+    shot(root, "20_escuro_admin_bloqueios")
+    a.nb.select(2)
+    shot(root, "21_escuro_admin_resumo")
+    a.nb.select(5)
+    pump(root, lambda: bool(a.tree.get_children()), 3)
+    shot(root, "22_escuro_admin_historico")
+    a.nb.select(6)
+    shot(root, "23_escuro_admin_resumos")
+    a.nb.select(4)
     a.nb.select(5)
     pump(root, lambda: bool(a.tree.get_children()), 3)
     check(bool(a.tree.get_children()), "histórico preenchido")
@@ -171,6 +220,7 @@ def main():
 
     # --- aba Atualização: avisar, instalar só com confirmação, voltar
     a.nb.select(7)
+    shot(root, "24_escuro_admin_atualizacao")
     check(pump(root, lambda: "Versão instalada" in a.ver_lbl.cget("text")), f"versão instalada: {a.ver_lbl.cget('text')!r}")
     check("1.0.0" in a.prev_lbl.cget("text"), f"versão anterior: {a.prev_lbl.cget('text')!r}")
     check(str(a.btn_install.cget("state")) == "disabled" and str(a.btn_back.cget("state")) == "normal", "sem atualização: instalar desligado, voltar ligado")
@@ -250,6 +300,18 @@ def main():
     app.check_version({"version": "9.9.9"})
     pump(root, lambda: False, 2.0)
     check(len(reopened) == 1, "não reabre duas vezes seguidas")
+
+    # --- tema automático segue o Windows (simulado)
+    theme.windows_prefers_dark = lambda: True
+    app.theme_mode = "auto"
+    app.apply_theme()
+    check(theme.P.name == "dark" and root.cget("bg") == theme.DARK["bg"], "automático: Windows escuro -> escuro")
+    theme.windows_prefers_dark = lambda: False
+    app.poll()
+    root.update()
+    check(theme.P.name == "light" and root.cget("bg") == theme.LIGHT["bg"] and str(app.text.cget("bg")) == theme.LIGHT["field"], "automático: Windows voltou ao claro -> claro")
+    check(str(app.head.cget("foreground")) in (theme.LIGHT["red"], theme.LIGHT["green"], theme.LIGHT["blue"]), "cor do título volta ao claro")
+    shot(root, "25_claro_depois_do_escuro")
 
     server.shutdown()
     server.server_close()
