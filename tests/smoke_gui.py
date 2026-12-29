@@ -106,6 +106,7 @@ def main():
     check("bloqueado" in app.head.cget("text"), f"cabeçalho: {app.head.cget('text')!r}")
     check(len(app.nb.tabs()) == 2, "duas abas (xadrez e resumo)")
     check(not app.btn_pause.winfo_ismapped(), "sem tempo, sem botão de pausar")
+    check("não venceu? Soma 10 minutos (até 30 por dia)" in app.chess_info.cget("text"), "explica o tempo por partida jogada")
     shot(root, "1_bloqueado_xadrez")
 
     # --- xadrez: 1 vitória não basta, 2 liberam
@@ -205,11 +206,15 @@ def main():
     a.test_draughts()
     check(pump(root, lambda: "Conta encontrada" in a.status.cget("text")), f"testar conta do Lidraughts: {a.status.cget('text')!r}")
     a.v["draughts.minutes_per_win"].set("35")
+    a.v["draughts.minutes_per_game"].set("7")
+    a.v["chess.played_min_moves"].set("18")
+    a.v["max_played_minutes_per_day"].set("25")
     a.v["dv.russian"].set(True)
     a.save()
     check(pump(root, lambda: store.config["chess"]["minutes_per_win"] == 25), "salvar no painel altera a configuração")
     check(store.config["chess"]["username"] == "outro_nome", "usuário do Chess.com salvo")
     d_cfg = store.config["draughts"]
+    check(d_cfg["minutes_per_game"] == 7 and store.config["chess"]["played_min_moves"] == 18 and store.config["max_played_minutes_per_day"] == 25, "tempo por partida jogada salvo pelo painel")
     check(d_cfg["minutes_per_win"] == 35 and d_cfg["variants"] == ["brazilian", "standard", "russian"] and d_cfg["enabled"], f"damas salvo pelo painel: {d_cfg}")
     check("twitch.tv" in store.config["blocked_domains"] and "lixo" not in store.config["blocked_domains"], "sites limpos")
     check("explorer.exe" not in store.config["blocked_processes"] and "roblox" in store.config["blocked_processes"], "programa do sistema recusado")

@@ -22,6 +22,7 @@ DEFAULT_CONFIG = {
     "password": None,
     "mode": "programs",  # "programs": bloqueia programas/sites | "screen": tela cheia
     "max_unlock_minutes": 240,  # teto do saldo de tempo guardado
+    "max_played_minutes_per_day": 30,  # teto diário do tempo por partidas jogadas sem vencer
     "play_window_minutes": 45,  # modo "screen": tempo para jogar sem a tela cheia
     "play_windows_per_day": 3,  # modo "screen": quantas janelas de jogo por 24 h
     "blocked_processes": [],
@@ -34,11 +35,17 @@ DEFAULT_CONFIG = {
         "rated_only": True,
         "min_moves": 10,
         "minutes_per_win": 30,  # cada vitória válida soma isso ao saldo
+        "minutes_per_game": 10,  # jogou sem vencer (0 = não soma nada)
+        "played_min_moves": 20,  # ...só se a partida teve pelo menos isso de lances
+        "played_min_minutes": 3,  # ...e durou pelo menos isso
     },
     "draughts": {
         "enabled": False,
         "username": "",
         "minutes_per_win": 20,
+        "minutes_per_game": 5,
+        "played_min_moves": 20,
+        "played_min_minutes": 3,
         "window_hours": 24,
         "variants": ["brazilian", "standard"],
         "rated_only": True,  # vale para partidas contra pessoas (contra o computador nunca há ranking)
@@ -74,6 +81,7 @@ DEFAULT_CONFIG = {
 DEFAULT_STATE = {
     "balance": 0,  # segundos de uso guardados; só diminuem enquanto o computador está em uso
     "paused": False,
+    "played_bonus": {"day": "", "minutes": 0},  # quanto já saiu hoje por partidas sem vitória
     "unlocked_until": 0,  # modelo antigo (até a 1.2.x): só é lido para converter em saldo
     "challenge_until": 0,
     "consumed_games": [],
@@ -228,6 +236,10 @@ class Store:
                 game["window_hours"] = max(1, game["window_hours"])
                 game["minutes_per_win"] = max(1, game["minutes_per_win"])
                 game["min_moves"] = max(0, game["min_moves"])
+                sent = cleaned.get("chess" if game is c else "draughts", {})
+                if "minutes_per_game" in sent and game["minutes_per_game"] > game["minutes_per_win"]:
+                    warnings.append(f"Jogar sem vencer não pode somar mais que vencer; usei {game['minutes_per_win']} min.")
+                    game["minutes_per_game"] = game["minutes_per_win"]
             d["min_computer_level"] = max(1, min(d["min_computer_level"], 8))
             if d["username"] and not draughts_check.valid_username(d["username"]):
                 warnings.append(f"Usuário do Lidraughts inválido, mantive o anterior: {d['username']}")

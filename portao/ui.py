@@ -357,7 +357,7 @@ class App:
         btn_open = ttk.Button(row, text=open_text, command=lambda: webbrowser.open(url))
         btn_open.pack(side="left", padx=(0, 10))
         btn_play = ttk.Button(row, text="Ir jogar", command=lambda: self.play_start(key))
-        btn_check = ttk.Button(row, text="Verificar minhas vitórias", style="Primary.TButton", command=check)
+        btn_check = ttk.Button(row, text="Verificar minhas partidas", style="Primary.TButton", command=check)
         btn_check.pack(side="left")
         res = ttk.Label(f, text="", style="Card.TLabel", wraplength=720, justify="left")
         res.pack(anchor="w")
@@ -431,12 +431,20 @@ class App:
         self.upd_lbl.configure(text=f"Atualização {up['version']} disponível (instala o responsável)" if up.get("available") else "")
         c, s = st["chess"], st["summary"]
         d = st.get("draughts") or {}
+        daily = st.get("max_played_minutes_per_day", 0)
+
+        def played(k):
+            if not (k.get("minutes_per_game") and daily):
+                return ""
+            return (f"\nJogou e não venceu? Soma {min(k['minutes_per_game'], k['minutes_per_win'])} minutos (até {daily} por dia), "
+                    f"se a partida tiver pelo menos {k['played_min_moves']} lances e durar {k['played_min_minutes']} minutos.")
         self.chess_info.configure(
             text=(
                 f"Cada vitória no Chess.com com a conta \"{c['username'] or '(não configurada)'}\" soma "
                 f"{c.get('minutes_per_win', 0)} minutos de uso.\n"
                 f"Vale partida {'valendo ranking, ' if c['rated_only'] else ''}com pelo menos {c['min_moves']} lances, "
-                f"das últimas {c['window_hours']} horas. Vitória por abandono do rival não conta. Cada vitória só vale uma vez."
+                f"das últimas {c['window_hours']} horas. Vitória por abandono do rival não conta. Cada partida só vale uma vez."
+                f"{played(c)}"
             )
         )
         if d.get("enabled"):
@@ -451,7 +459,8 @@ class App:
                     f"Cada vitória no Lidraughts com a conta \"{d['username'] or '(não configurada)'}\" soma "
                     f"{d['minutes_per_win']} minutos de uso.\n"
                     f"Vale: {names}. Pelo menos {d['min_moves']} lances, das últimas {d['window_hours']} horas; "
-                    f"{'; '.join(against)}. Vitória porque o rival saiu não conta. Cada vitória só vale uma vez."
+                    f"{'; '.join(against)}. Vitória porque o rival saiu não conta. Cada partida só vale uma vez."
+                    f"{played(d)}"
                 )
             )
         self.sum_hint.configure(
@@ -556,7 +565,7 @@ class App:
         elif st["playing"]:
             left = st["play_remaining"] - (time.monotonic() - self.st_at)
             self.head.configure(text=f"Hora de jogar  {fmt(left)}", foreground=P.blue)
-            self.sub.configure(text="Jogue a sua partida. Quando terminar, volte aqui e clique em \"Verificar minhas vitórias\".")
+            self.sub.configure(text="Jogue a sua partida. Quando terminar, volte aqui e clique em \"Verificar minhas partidas\".")
             self.mini_lbl.configure(text=f"Jogar: faltam {fmt(left)}", foreground=P.blue)
             self.mini_btn.configure(text="Verificar")
             self.show_pause(None)
@@ -954,12 +963,13 @@ class AdminWindow:
         ttk.Radiobutton(f, text="Bloquear programas e sites da lista (recomendado)", variable=self.v["mode"], value="programs").grid(row=1, column=0, columnspan=3, sticky="w", pady=2)
         ttk.Radiobutton(f, text="Tela cheia: nada funciona até liberar (o login do Windows volta se fecharem o Portão)", variable=self.v["mode"], value="screen").grid(row=2, column=0, columnspan=3, sticky="w", pady=2)
         self.field(f, 3, "Máximo de tempo guardado (min)", "max_unlock_minutes", c["max_unlock_minutes"], hint="vitórias e resumos somam, até esse teto")
-        self.field(f, 4, "Janela para jogar (min)", "play_window_minutes", c["play_window_minutes"], hint="só no modo tela cheia")
-        self.field(f, 5, "Janelas de jogo por dia", "play_windows_per_day", c["play_windows_per_day"], hint="só no modo tela cheia")
-        ttk.Separator(f).grid(row=6, column=0, columnspan=3, sticky="we", pady=14)
-        ttk.Label(f, text="Agora", font=FONTS["bold"]).grid(row=7, column=0, sticky="w")
+        self.field(f, 4, "Máximo por dia sem vencer (min)", "max_played_minutes_per_day", c["max_played_minutes_per_day"], hint="partidas jogadas; 0 = desligado")
+        self.field(f, 5, "Janela para jogar (min)", "play_window_minutes", c["play_window_minutes"], hint="só no modo tela cheia")
+        self.field(f, 6, "Janelas de jogo por dia", "play_windows_per_day", c["play_windows_per_day"], hint="só no modo tela cheia")
+        ttk.Separator(f).grid(row=7, column=0, columnspan=3, sticky="we", pady=14)
+        ttk.Label(f, text="Agora", font=FONTS["bold"]).grid(row=8, column=0, sticky="w")
         row = ttk.Frame(f)
-        row.grid(row=8, column=0, columnspan=3, sticky="w", pady=6)
+        row.grid(row=9, column=0, columnspan=3, sticky="w", pady=6)
         self.grant_min = tk.StringVar(value="30")
         ttk.Button(row, text="Dar mais", command=self.grant).pack(side="left")
         ttk.Entry(row, textvariable=self.grant_min, width=6).pack(side="left", padx=6)
@@ -974,14 +984,21 @@ class AdminWindow:
         e = self.field(f, 1, "Usuário no Chess.com", "chess.username", k["username"], width=24)
         ttk.Button(f, text="Testar conta", command=self.test_chess).grid(row=1, column=2, sticky="w", padx=10)
         self.field(f, 2, "Cada vitória soma (min)", "chess.minutes_per_win", k["minutes_per_win"])
-        self.field(f, 3, "Contar vitórias das últimas (h)", "chess.window_hours", k["window_hours"])
-        self.field(f, 5, "Mínimo de lances na partida", "chess.min_moves", k["min_moves"], hint="evita vitórias de 3 lances")
-        self.check(f, 6, "Só partidas valendo ranking (rated)", "chess.rated_only", k["rated_only"])
-        ttk.Label(f, text="Ritmos que valem:").grid(row=7, column=0, sticky="w", pady=(10, 2))
+        self.played_fields(f, 3, "chess", k)
+        self.field(f, 6, "Contar partidas das últimas (h)", "chess.window_hours", k["window_hours"])
+        self.field(f, 7, "Vitória: mínimo de lances", "chess.min_moves", k["min_moves"], hint="evita vitórias de 3 lances")
+        self.check(f, 8, "Só partidas valendo ranking (rated)", "chess.rated_only", k["rated_only"])
+        ttk.Label(f, text="Ritmos que valem:").grid(row=9, column=0, sticky="w", pady=(10, 2))
         r = ttk.Frame(f)
-        r.grid(row=8, column=0, columnspan=3, sticky="w")
+        r.grid(row=10, column=0, columnspan=3, sticky="w")
         for i, (tc, lab) in enumerate((("bullet", "Bullet"), ("blitz", "Blitz"), ("rapid", "Rápida"), ("daily", "Diária"))):
             ttk.Checkbutton(r, text=lab, variable=self.var("tc." + tc, tc in k["time_classes"], "bool")).grid(row=0, column=i, padx=(0, 14))
+
+    def played_fields(self, f, row, game, k):
+        """Os três campos do tempo por partida jogada sem vitória."""
+        self.field(f, row, "Jogou sem vencer soma (min)", game + ".minutes_per_game", k["minutes_per_game"], hint="0 = não soma")
+        self.field(f, row + 1, "  só se tiver (lances)", game + ".played_min_moves", k["played_min_moves"])
+        self.field(f, row + 2, "  e durar (min)", game + ".played_min_minutes", k["played_min_minutes"], hint="evita perder de propósito")
 
     def build_draughts(self, c):
         k = c["draughts"]
@@ -990,18 +1007,19 @@ class AdminWindow:
         self.field(f, 1, "Usuário no Lidraughts", "draughts.username", k["username"], width=24)
         ttk.Button(f, text="Testar conta", command=self.test_draughts).grid(row=1, column=2, sticky="w", padx=10)
         self.field(f, 2, "Cada vitória soma (min)", "draughts.minutes_per_win", k["minutes_per_win"])
-        self.field(f, 3, "Contar vitórias das últimas (h)", "draughts.window_hours", k["window_hours"])
-        self.field(f, 4, "Mínimo de lances na partida", "draughts.min_moves", k["min_moves"])
-        self.check(f, 5, "Contra pessoas, só partidas valendo ranking (rated)", "draughts.rated_only", k["rated_only"])
-        self.check(f, 6, "Vitória contra o computador também vale", "draughts.allow_computer", k["allow_computer"])
-        self.field(f, 7, "Nível mínimo do computador (1 a 8)", "draughts.min_computer_level", k["min_computer_level"])
-        ttk.Label(f, text="Tipos de damas que valem:").grid(row=8, column=0, sticky="w", pady=(10, 2))
+        self.played_fields(f, 3, "draughts", k)
+        self.field(f, 6, "Contar partidas das últimas (h)", "draughts.window_hours", k["window_hours"])
+        self.field(f, 7, "Vitória: mínimo de lances", "draughts.min_moves", k["min_moves"])
+        self.check(f, 8, "Contra pessoas, só partidas valendo ranking (rated)", "draughts.rated_only", k["rated_only"])
+        self.check(f, 9, "Vitória contra o computador também vale", "draughts.allow_computer", k["allow_computer"])
+        self.field(f, 10, "Nível mínimo do computador (1 a 8)", "draughts.min_computer_level", k["min_computer_level"])
+        ttk.Label(f, text="Tipos de damas que valem:").grid(row=11, column=0, sticky="w", pady=(10, 2))
         r = ttk.Frame(f)
-        r.grid(row=9, column=0, columnspan=3, sticky="w")
+        r.grid(row=12, column=0, columnspan=3, sticky="w")
         for i, (key, lab) in enumerate(VARIANTS.items()):
             ttk.Checkbutton(r, text=lab, variable=self.var("dv." + key, key in k["variants"], "bool")).grid(row=i // 2, column=i % 2, sticky="w", padx=(0, 14))
         ttk.Label(f, text="No site, o computador não joga a brasileira nem a russa: essas só contra pessoas.",
-                  style="Muted.TLabel").grid(row=10, column=0, columnspan=3, sticky="w", pady=(8, 0))
+                  style="Muted.TLabel").grid(row=13, column=0, columnspan=3, sticky="w", pady=(8, 0))
 
     def build_summary(self, c):
         k = c["summary"]
@@ -1227,6 +1245,7 @@ class AdminWindow:
         return {
             "mode": g("mode"),
             "max_unlock_minutes": g("max_unlock_minutes"),
+            "max_played_minutes_per_day": g("max_played_minutes_per_day"),
             "play_window_minutes": g("play_window_minutes"),
             "play_windows_per_day": g("play_windows_per_day"),
             "blocked_processes": self.procs.get("1.0", "end").splitlines(),
@@ -1235,12 +1254,13 @@ class AdminWindow:
                 "enabled": g("chess.enabled"), "username": g("chess.username"), "minutes_per_win": g("chess.minutes_per_win"),
                 "window_hours": g("chess.window_hours"),
                 "min_moves": g("chess.min_moves"), "rated_only": g("chess.rated_only"),
+                **{key: g("chess." + key) for key in ("minutes_per_game", "played_min_moves", "played_min_minutes")},
                 "time_classes": [tc for tc in ("bullet", "blitz", "rapid", "daily") if g("tc." + tc)],
             },
             "draughts": {
                 **{key: g("draughts." + key) for key in (
                     "enabled", "username", "minutes_per_win", "window_hours", "min_moves", "rated_only",
-                    "allow_computer", "min_computer_level")},
+                    "allow_computer", "min_computer_level", "minutes_per_game", "played_min_moves", "played_min_minutes")},
                 "variants": [v for v in VARIANTS if g("dv." + v)],
             },
             "summary": {

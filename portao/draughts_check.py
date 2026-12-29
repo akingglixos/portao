@@ -21,6 +21,7 @@ VARIANTS = {"brazilian": "Brasileira (64 casas)", "standard": "Internacional (10
 
 # Só conta partida que terminou de verdade. "timeout" é o rival que saiu da partida: não conta.
 WIN_STATUSES = {"mate", "resign", "outoftime", "variantEnd"}
+FINISHED = WIN_STATUSES | {"draw", "stalemate"}  # para contar como partida jogada
 
 
 class DraughtsError(Exception):
@@ -80,6 +81,11 @@ def profile(username, fetch=fetch_text):
 
 def find_wins(username, cfg, consumed, now=None, fetch=fetch_text):
     """Vitórias válidas e ainda não usadas, da mais antiga para a mais nova."""
+    return find_games(username, cfg, consumed, now, fetch)[0]
+
+
+def find_games(username, cfg, consumed, now=None, fetch=fetch_text):
+    """Partidas ainda não usadas: (vitórias válidas, jogadas até o fim sem vitória válida)."""
     if not valid_username(username):
         raise DraughtsError("O usuário do Lidraughts não está configurado direito.")
     now = now or time.time()
@@ -90,7 +96,7 @@ def find_wins(username, cfg, consumed, now=None, fetch=fetch_text):
     # "since" filtra pela criação da partida: pede um dia a mais e confere o último lance aqui
     text = fetch(API_GAMES.format(u=u, since=int((since - 86400) * 1000), max=MAX_GAMES))
 
-    wins = []
+    wins, played = [], []
     for g in parse_games(text):
         url = f"{SITE}/{g.get('id', '')}"
         end = _seconds(g.get("lastMoveAt"))
@@ -103,8 +109,6 @@ def find_wins(username, cfg, consumed, now=None, fetch=fetch_text):
         if len(mine) != 1:  # não jogou, ou jogou contra si mesmo
             continue
         color = mine[0]
-        if g.get("winner") != color or g.get("status") not in WIN_STATUSES:
-            continue
         opp = players.get("black" if color == "white" else "white") or {}
         level = opp.get("aiLevel")
         if level is not None:
@@ -115,8 +119,17 @@ def find_wins(username, cfg, consumed, now=None, fetch=fetch_text):
             opponent = str((opp.get("user") or {}).get("name", ""))
             if not opponent or (cfg["rated_only"] and not g.get("rated")):  # anônimo: daria para ser a própria pessoa
                 continue
-        if count_moves(g.get("moves")) < cfg["min_moves"]:
+        won = g.get("winner") == color
+        moves = count_moves(g.get("moves"))
+        item = {"url": url, "end_time": end, "opponent": opponent}
+        if won and g.get("status") in WIN_STATUSES and moves >= cfg["min_moves"]:
+            wins.append(item)
             continue
-        wins.append({"url": url, "end_time": end, "opponent": opponent})
+        # "timeout" = alguém saiu: só conta se quem saiu foi o rival
+        finished = g.get("status") in FINISHED or (won and g.get("status") == "timeout")
+        lasted = end - _seconds(g.get("createdAt")) if _seconds(g.get("createdAt")) else 0
+        if finished and moves >= cfg.get("played_min_moves", 0) and lasted >= cfg.get("played_min_minutes", 0) * 60:
+            played.append(item)
     wins.sort(key=lambda x: x["end_time"])
-    return wins
+    played.sort(key=lambda x: x["end_time"])
+    return wins, played

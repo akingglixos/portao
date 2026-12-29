@@ -85,7 +85,8 @@ class Guard:
         locked = s.locked()
         playing = locked and s.playing(now)
         starts = [t for t in st["play_starts"] if now - t < 86400]
-        chess = {k: c["chess"][k] for k in ("enabled", "username", "window_hours", "min_moves", "rated_only", "minutes_per_win")}
+        played_keys = ("minutes_per_game", "played_min_moves", "played_min_minutes")
+        chess = {k: c["chess"][k] for k in ("enabled", "username", "window_hours", "min_moves", "rated_only", "minutes_per_win", *played_keys)}
         # a interface da 1.2.x ainda lê estes dois até se reabrir na versão nova
         chess.update(min_wins=1, unlock_minutes=chess["minutes_per_win"])
         return {
@@ -107,7 +108,8 @@ class Guard:
             "chess": chess,
             "draughts": {k: c["draughts"][k] for k in (
                 "enabled", "username", "window_hours", "min_moves", "rated_only", "minutes_per_win",
-                "variants", "allow_computer", "min_computer_level")},
+                "variants", "allow_computer", "min_computer_level", *played_keys)},
+            "max_played_minutes_per_day": c["max_played_minutes_per_day"],
             "summary": {k: c["summary"][k] for k in ("enabled", "min_words", "followup", "unlock_minutes", "block_paste")},
         }
 
@@ -242,10 +244,10 @@ class Guard:
                 err(429, "Aguarde alguns segundos antes de verificar de novo.")
             self.chess_last = now
             try:
-                wins = chess_check.find_wins(cfg["username"], cfg, self.store.state["consumed_games"], now, self.fetch)
+                wins, played = chess_check.find_games(cfg["username"], cfg, self.store.state["consumed_games"], now, self.fetch)
             except chess_check.ChessError as e:
                 err(502, str(e))
-            return self._award("xadrez", cfg, wins, now)
+            return self._award("xadrez", cfg, wins, played, now)
         finally:
             self.chess_lock.release()
 
@@ -261,45 +263,74 @@ class Guard:
                 err(429, "Aguarde alguns segundos antes de verificar de novo.")
             self.draughts_last = now
             try:
-                wins = draughts_check.find_wins(cfg["username"], cfg, self.store.state["consumed_games"], now, self.damas)
+                wins, played = draughts_check.find_games(cfg["username"], cfg, self.store.state["consumed_games"], now, self.damas)
             except draughts_check.DraughtsError as e:
                 err(502, str(e))
-            return self._award("damas", cfg, wins, now)
+            return self._award("damas", cfg, wins, played, now)
         finally:
             self.draughts_lock.release()
 
-    def _award(self, game, cfg, wins, now):
-        """Cada vitória soma minutos ao saldo. As que não cabem no teto ficam para depois."""
+    def _award(self, game, cfg, wins, played, now):
+        """Vitória soma mais; partida jogada sem vencer soma menos, com teto por dia.
+        O que não cabe no máximo de tempo guardado fica para depois (não é gasto)."""
         s = self.store
-        per = cfg["minutes_per_win"]
-        if not wins:
-            s.log(game, False, "nenhuma vitória nova", now)
-            return {"ok": False, "found": 0, "added": 0, "message": f"Nenhuma vitória nova válida. Cada vitória soma {per} min."}
+        per_win = cfg["minutes_per_win"]
+        per_game = min(cfg["minutes_per_game"], per_win)
+        daily = s.config["max_played_minutes_per_day"]
+        if not per_game or not daily:
+            per_game, played = 0, []
+        if not wins and not played:
+            s.log(game, False, "nenhuma partida nova válida", now)
+            msg = f"Nenhuma partida nova válida. Cada vitória soma {per_win} min."
+            if per_game:
+                msg += (f" Jogar sem vencer soma {per_game} min, se a partida tiver pelo menos {cfg['played_min_moves']} lances "
+                        f"e durar {cfg['played_min_minutes']} min.")
+            return {"ok": False, "found": 0, "played": 0, "added": 0, "message": msg}
+        day = time.strftime("%Y-%m-%d", time.localtime(now))
         with s.lock:
             self.settle(now)
             before = s.state["balance"]
             room = s.config["max_unlock_minutes"] * 60 - before
-            used = []
-            for w in wins:
-                if room >= per * 60 or (not used and before <= 0):
-                    used.append(w)
-                    room -= per * 60
+            bonus = s.state["played_bonus"]
+            today = bonus["minutes"] if bonus["day"] == day else 0
+            used, n_win, n_played, kept, over_limit = [], 0, 0, 0, False
+            for item, is_win in [(w, True) for w in wins] + [(p, False) for p in played]:
+                minutes = per_win if is_win else min(per_game, daily - today)
+                if minutes <= 0:
+                    over_limit = True
+                    continue
+                if room < minutes * 60 and (used or before > 0):
+                    kept += 1
+                    continue
+                used.append(item)
+                room -= minutes * 60
+                if is_win:
+                    n_win += 1
+                else:
+                    n_played += 1
+                    today += minutes
+            counts = {"found": len(wins), "played": len(played)}
             if not used:
-                return {
-                    "ok": False, "found": len(wins), "added": 0,
-                    "message": f"Seu tempo está quase no máximo. A vitória fica guardada: verifique de novo depois de usar um pouco "
-                               f"(vale por {cfg['window_hours']} h).",
-                }
+                if kept:
+                    msg = (f"Seu tempo está quase no máximo. A partida fica guardada: verifique de novo depois de usar um pouco "
+                           f"(vale por {cfg['window_hours']} h).")
+                else:
+                    msg = f"Hoje você já ganhou o máximo ({daily} min) por partidas sem vitória. Vitórias continuam somando."
+                return {"ok": False, "added": 0, "message": msg, **counts}
             s.state["consumed_games"] = (s.state["consumed_games"] + [w["url"] for w in used])[-500:]
-            secs = s.grant(per * len(used), game, f"{len(used)} vitória(s) em {cfg['username']}", now)
+            s.state["played_bonus"] = {"day": day, "minutes": today}
+            total = n_win * per_win + today - (bonus["minutes"] if bonus["day"] == day else 0)
+            what = ", ".join(t for t, n in ((f"{n_win} vitória(s)", n_win), (f"{n_played} partida(s) jogada(s)", n_played)) if n)
+            secs = s.grant(total, game, f"{what} em {cfg['username']}", now)
             added = round((s.state["balance"] - before) / 60)
-        msg = f"{len(used)} vitória(s): +{added} min no seu tempo."
-        left = len(wins) - len(used)
-        if left:
-            msg += f" {left} ficou(aram) guardada(s) porque o tempo chegou no máximo."
+        msg = f"+{added} min no seu tempo: {what}."
+        if kept:
+            msg += f" {kept} ficou(aram) guardada(s) porque o tempo chegou no máximo."
+        if over_limit:
+            msg += f" O limite de hoje por partidas sem vitória ({daily} min) já foi usado."
         if s.state["paused"]:
             msg += " O tempo está pausado: clique em Retomar para usar."
-        return {"ok": True, "found": len(wins), "added": added, "remaining": secs, "message": msg}
+        return {"ok": True, "added": added, "remaining": secs, "message": msg, **counts}
 
     # ------------------------------------------------------------------ desafio: resumo
     def _finalize_summary(self, kind, title, text, qa, now):
@@ -609,10 +640,10 @@ class Guard:
             err(400, "Nome de usuário inválido (3 a 25 letras, números, _ ou -).")
         try:
             prof = self.fetch(chess_check.API.format(u=user.lower()))
-            wins = chess_check.find_wins(user, cfg, [], now, self.fetch)
+            wins, played = chess_check.find_games(user, cfg, [], now, self.fetch)
         except chess_check.ChessError as e:
             err(502, str(e))
-        return {"ok": True, "message": f"Conta encontrada: {prof.get('username', user)}. Vitórias válidas nas últimas {cfg['window_hours']} h: {len(wins)}."}
+        return {"ok": True, "message": f"Conta encontrada: {prof.get('username', user)}. Vitórias válidas nas últimas {cfg['window_hours']} h: {len(wins)}. Jogadas sem vitória que somam: {len(played)}."}
 
     def admin_test_draughts(self, body, now=None):
         now = now or time.time()
@@ -622,10 +653,10 @@ class Guard:
             err(400, "Nome de usuário inválido (2 a 30 letras, números, _ ou -).")
         try:
             prof = draughts_check.profile(user, self.damas)
-            wins = draughts_check.find_wins(user, cfg, [], now, self.damas)
+            wins, played = draughts_check.find_games(user, cfg, [], now, self.damas)
         except draughts_check.DraughtsError as e:
             err(502, str(e))
-        return {"ok": True, "message": f"Conta encontrada: {prof.get('username', user)}. Vitórias válidas nas últimas {cfg['window_hours']} h: {len(wins)}."}
+        return {"ok": True, "message": f"Conta encontrada: {prof.get('username', user)}. Vitórias válidas nas últimas {cfg['window_hours']} h: {len(wins)}. Jogadas sem vitória que somam: {len(played)}."}
 
     def admin_test_ai(self):
         cfg = self.store.config["ai"]

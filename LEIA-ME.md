@@ -4,6 +4,7 @@ Libera tempo de uso do computador em troca de desafios:
 
 - **Xadrez:** cada vitória no Chess.com soma minutos (conta fixa, partidas recentes, com ranking, com um mínimo de lances). Cada vitória só vale uma vez.
 - **Damas:** o mesmo, com vitórias no Lidraughts (lidraughts.org). Começa desligado: ligue em *Responsável > Damas*.
+- **Jogou e não venceu:** também soma, menos que uma vitória e com limite por dia (veja abaixo).
 - **Resumo:** a pessoa escreve, com as próprias palavras, o resumo de um livro, filme ou série. Uma IA avalia pensando na idade de quem escreve (padrão: **criança de 10 anos**) e, se o resumo parecer plausível, faz 2 perguntas simples sobre detalhes antes de aprovar. Não dá para colar texto no campo.
 
 Os tempos **somam** num saldo, até um teto (configurável). Quando o saldo acaba, o bloqueio volta.
@@ -15,6 +16,23 @@ Os tempos **somam** num saldo, até um teto (configurável). Quando o saldo acab
 - Ficar parado sem mexer no PC **conta** como uso (assistir a um vídeo também é ficar parado). Para não gastar, pause ou bloqueie o Windows.
 - Vindo da 1.2.x: o tempo que ainda estava liberado vira saldo, e "N vitórias = M minutos" vira "M/N minutos por vitória". Se você voltar da 1.3.0 para a 1.2.x, o saldo guardado se perde (o PC fica bloqueado): dê o tempo de volta pelo painel.
 - Se o saldo estiver perto do teto, as vitórias que não cabem não são gastas: dá para verificar de novo depois (dentro da janela de horas).
+
+## Tempo por partida jogada (sem vencer)
+
+Para quem joga e não consegue ganhar não ficar sem tempo, derrota ou empate também somam:
+
+| | Padrão |
+|---|---|
+| Xadrez, partida jogada | 10 min |
+| Damas, partida jogada | 5 min |
+| Limite por dia (xadrez e damas juntos) | 30 min |
+| Mínimo para a partida valer | 20 lances **e** 3 minutos de duração |
+
+- Só conta partida que terminou. Quem larga a partida não recebe nada.
+- Vale o resto das regras da vitória (ritmo, ranking, nível do computador, janela de horas, cada partida só uma vez).
+- Vitória porque o rival saiu não conta como vitória, mas conta como partida jogada.
+- Perder de propósito não compensa: é preciso jogar de verdade, rende menos que ganhar e acaba no limite do dia. Ainda assim, dá para jogar 20 lances sem se esforçar; veja os jogos de vez em quando.
+- Ajuste em *Responsável > Xadrez / Damas*, e o limite em *Geral*. `0` desliga.
 
 ## Damas no Lidraughts
 
@@ -93,7 +111,7 @@ O instalador pede a **senha do responsável**, copia o programa para `C:\Program
 
 **4. Configurar.** Abra o atalho, clique em **Responsável** (canto inferior direito) e digite a senha:
 
-- **Xadrez:** escreva o usuário do Chess.com e clique em *Testar conta*. Defina quantos minutos cada vitória soma e a janela de horas (até cerca de 30 dias).
+- **Xadrez:** escreva o usuário do Chess.com e clique em *Testar conta*. Defina quantos minutos somam uma vitória e uma partida jogada, e a janela de horas (até cerca de 30 dias).
 - **Damas** (opcional): marque *Ativar*, escreva o usuário do Lidraughts e clique em *Testar conta*.
 - **IA:** escolha o provedor e clique em *Salvar e testar IA*. Duas opções:
   - **Anthropic (Claude):** cole uma chave de API de console.anthropic.com. O modelo padrão é `claude-haiku-5-5` (pequeno e barato; cada avaliação usa pouco texto, confira o preço no painel da Anthropic).
@@ -189,7 +207,7 @@ PowerShell como administrador, na pasta do instalador: `.\desinstalar.ps1`. Ele 
 ## Para quem quiser mexer no código
 
 ```
-python -m unittest discover -s tests -v                       # lógica, serviço, atualização e lançadores (135 testes)
+python -m unittest discover -s tests -v                       # lógica, serviço, atualização e lançadores (144 testes)
 xvfb-run -a python tests/smoke_gui.py [pasta_de_capturas]     # abre a interface de verdade e clica (precisa de display)
 python -m portao selftest                                     # o mesmo autoteste que o atualizador roda antes de instalar
 ```

@@ -12,7 +12,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from portao import draughts_check, osops  # noqa: E402
+from portao import chess_check, draughts_check, osops  # noqa: E402
 from portao.client import ApiClient  # noqa: E402
 from portao.core import DEFAULT_CONFIG, Store  # noqa: E402
 from portao.guard import MAX_STEP, Guard, make_server  # noqa: E402
@@ -248,6 +248,112 @@ class DraughtsRules(unittest.TestCase):
 
     def test_protected_domain(self):
         self.assertTrue(osops.is_protected_domain("lidraughts.org"))
+
+
+def cgame(url, result="resigned", opp_result="win", moves=25, lasted=600, end=None, rated=True, header=True):
+    end = int(end or NOW - 60)
+    start = time.gmtime(end - lasted)
+    tags = time.strftime('[UTCDate "%Y.%m.%d"]\n[UTCTime "%H:%M:%S"]\n', start) if header else ""
+    body = " ".join(f"{i}. e4 e5" for i in range(1, moves + 1))
+    return {"url": url, "end_time": end, "rated": rated, "time_class": "rapid", "rules": "chess", "pgn": tags + "\n" + body,
+            "white": {"username": "kid", "result": result}, "black": {"username": "rival", "result": opp_result}}
+
+
+class PlayedRules(unittest.TestCase):
+    CFG = dict(DEFAULT_CONFIG["chess"])
+
+    def split(self, games, **cfg):
+        fetch = lambda url: {"archives": ["x"]} if url.endswith("archives") else {"games": games}
+        wins, played = chess_check.find_games("kid", {**self.CFG, **cfg}, [], NOW, fetch)
+        return [w["url"] for w in wins], [p["url"] for p in played]
+
+    def test_chess(self):
+        games = [cgame("loss"), cgame("mate", result="checkmated"), cgame("draw", result="agreed", opp_result="agreed"),
+                 cgame("flag", result="timeout"), cgame("rival-left", result="win", opp_result="abandoned"),
+                 cgame("win", result="win", opp_result="resigned")]
+        wins, played = self.split(games)
+        self.assertEqual(wins, ["win"])
+        self.assertEqual(sorted(played), ["draw", "flag", "loss", "mate", "rival-left"])
+
+    def test_chess_losing_on_purpose_does_not_count(self):
+        for name, g in {"poucos lances": cgame("a", moves=12), "rápida demais": cgame("a", lasted=100),
+                        "largou a partida": cgame("a", result="abandoned"), "sem ranking": cgame("a", rated=False),
+                        "duração desconhecida": cgame("a", header=False)}.items():
+            self.assertEqual(self.split([g]), ([], []), name)
+
+    def test_daily_game_uses_start_time(self):
+        g = dict(cgame("a", header=False), start_time=int(NOW) - 4000)
+        self.assertEqual(self.split([g]), ([], ["a"]))
+
+    def test_draughts(self):
+        def played(g):
+            g.setdefault("createdAt", g["lastMoveAt"] - 600_000)
+            return [p["url"][-1] for p in draughts_check.find_games("kid", DEFAULT_CONFIG["draughts"], [], NOW, lambda u: ndjson([g]))[1]]
+
+        for g in (dgame(winner="black"), dgame(winner=None, status="draw"), dgame(winner="black", status="resign"), dgame(status="timeout")):
+            self.assertEqual(played(g), ["1"], g["status"])
+        for name, g in {"saiu da partida": dgame(winner="black", status="timeout"), "abortada": dgame(winner=None, status="aborted"),
+                        "em andamento": dgame(status="started"), "curta": dgame(winner="black", moves=20),
+                        "sem ranking": dgame(winner="black", rated=False)}.items():
+            self.assertEqual(played(g), [], name)
+        quick = dict(dgame(winner="black"))
+        quick["createdAt"] = quick["lastMoveAt"] - 100_000
+        self.assertEqual(played(quick), [])
+
+
+class PlayedTime(Base):
+    def setUp(self):
+        super().setUp()
+        self.store.update_config({"chess": {"username": "kid"}})
+        self.chess = []
+        self.guard.fetch = lambda url: {"archives": ["x"]} if url.endswith("archives") else {"games": self.chess}
+
+    def check(self, now=NOW):
+        self.guard.chess_last = 0
+        return self.guard.chess_check(now)
+
+    def test_less_than_a_win_and_limited_per_day(self):
+        self.chess = [cgame(f"l{i}", end=NOW - 500 + i) for i in range(5)]
+        r = self.check()
+        self.assertEqual((r["ok"], r["added"]), (True, 30), r)
+        self.assertIn("3 partida(s) jogada(s)", r["message"])
+        self.assertIn("limite de hoje", r["message"])
+        self.assertEqual(len(self.store.state["consumed_games"]), 3)
+        r = self.check()
+        self.assertFalse(r["ok"])
+        self.assertIn("Vitórias continuam somando", r["message"])
+        self.chess.append(cgame("w", result="win", opp_result="resigned"))
+        self.assertEqual(self.check()["added"], 30, "vitória não tem limite diário")
+        self.assertGreater(self.check(NOW + 26 * 3600)["message"].find("Nenhuma"), -1)
+
+    def test_limit_is_shared_with_draughts_and_resets_next_day(self):
+        self.chess = [cgame("a"), cgame("b")]
+        self.assertEqual(self.check()["added"], 20)
+        self.games = [dict(dgame(g, winner="black"), createdAt=int((NOW - 900) * 1000)) for g in ("x", "y", "z")]
+        r = self.guard.draughts_check(NOW)
+        self.assertEqual(r["added"], 10, r)
+        self.assertEqual(self.store.state["played_bonus"]["minutes"], 30)
+        self.store.state["played_bonus"]["day"] = "2000-01-01"
+        self.guard.draughts_last = 0
+        self.assertEqual(self.guard.draughts_check(NOW)["added"], 5, "a que sobrou vale no dia seguinte")
+
+    def test_win_and_played_together(self):
+        self.chess = [cgame("l"), cgame("w", result="win", opp_result="checkmated")]
+        r = self.check()
+        self.assertEqual((r["added"], r["found"], r["played"]), (40, 1, 1), r)
+
+    def test_can_be_turned_off(self):
+        for patch in ({"chess": {"minutes_per_game": 0}}, {"chess": {"minutes_per_game": 10}, "max_played_minutes_per_day": 0}):
+            self.store.update_config(patch)
+            self.chess = [cgame("a")]
+            r = self.check()
+            self.assertFalse(r["ok"], patch)
+            self.assertNotIn("sem vencer", r["message"])
+
+    def test_never_worth_more_than_a_win(self):
+        w = self.store.update_config({"chess": {"minutes_per_win": 8, "minutes_per_game": 50}})
+        self.assertEqual(self.store.config["chess"]["minutes_per_game"], 8)
+        self.assertTrue(w)
 
 
 class Away(unittest.TestCase):

@@ -1,4 +1,5 @@
 """Verificação de vitórias pela API pública do Chess.com (somente leitura)."""
+import calendar
 import json
 import re
 import time
@@ -40,8 +41,29 @@ def count_moves(pgn):
     return max(nums) if nums else 0
 
 
+def duration(g):
+    """Quanto a partida durou, em segundos (0 se não der para saber). Ao vivo, o começo vem do PGN."""
+    start = g.get("start_time")  # a API só manda isso nas partidas diárias
+    if not start:
+        pgn = g.get("pgn", "")
+        d = re.search(r'\[UTCDate "(\d{4})\.(\d\d)\.(\d\d)"\]', pgn)
+        t = re.search(r'\[UTCTime "(\d\d):(\d\d):(\d\d)"\]', pgn)
+        if not d or not t:
+            return 0
+        try:
+            start = calendar.timegm(tuple(int(x) for x in (*d.groups(), *t.groups())))
+        except (ValueError, OverflowError):
+            return 0
+    return max(0, g.get("end_time", 0) - start)
+
+
 def find_wins(username, cfg, consumed, now=None, fetch=fetch_json):
     """Vitórias válidas e ainda não usadas, da mais antiga para a mais nova."""
+    return find_games(username, cfg, consumed, now, fetch)[0]
+
+
+def find_games(username, cfg, consumed, now=None, fetch=fetch_json):
+    """Partidas ainda não usadas: (vitórias válidas, jogadas até o fim sem vitória válida)."""
     if not valid_username(username):
         raise ChessError("O usuário do Chess.com não está configurado direito.")
     now = now or time.time()
@@ -51,7 +73,7 @@ def find_wins(username, cfg, consumed, now=None, fetch=fetch_json):
     consumed = set(consumed)
 
     archives = fetch(API.format(u=u) + "/games/archives").get("archives", [])[-2:]  # mês atual e anterior
-    wins = []
+    wins, played = [], []
     for url in archives:
         for g in fetch(url).get("games", []):
             if g.get("rules") != "chess" or g.get("end_time", 0) < since:
@@ -67,14 +89,16 @@ def find_wins(username, cfg, consumed, now=None, fetch=fetch_json):
                 me, opp = b, w
             else:
                 continue
-            if me.get("result") != "win" or opp.get("result") == "abandoned":
-                continue  # vitória por abandono do rival não conta
             if opp.get("username", "").lower() == u:
                 continue
-            if count_moves(g.get("pgn", "")) < cfg["min_moves"]:
-                continue
-            wins.append(
-                {"url": g.get("url"), "end_time": g.get("end_time", 0), "time_class": g.get("time_class"), "opponent": opp.get("username", "")}
-            )
+            moves = count_moves(g.get("pgn", ""))
+            item = {"url": g.get("url"), "end_time": g.get("end_time", 0), "time_class": g.get("time_class"), "opponent": opp.get("username", "")}
+            # vitória por abandono do rival não conta como vitória (mas a partida jogada conta)
+            if me.get("result") == "win" and opp.get("result") != "abandoned" and moves >= cfg["min_moves"]:
+                wins.append(item)
+            elif (me.get("result") != "abandoned" and moves >= cfg.get("played_min_moves", 0)
+                  and duration(g) >= cfg.get("played_min_minutes", 0) * 60):
+                played.append(item)  # jogou de verdade: lances e tempo mínimos, sem largar a partida
     wins.sort(key=lambda x: x["end_time"])
-    return wins
+    played.sort(key=lambda x: x["end_time"])
+    return wins, played
