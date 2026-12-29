@@ -2,6 +2,7 @@
 
     xvfb-run -a -s "-screen 0 1280x900x24" python tests/smoke_gui.py [pasta_para_capturas]
 """
+import json
 import os
 import shutil
 import subprocess
@@ -61,6 +62,20 @@ def check(cond, msg):
 
 check.failed = 0
 
+DAMAS = []
+
+
+def damas_game(gid, end):
+    return {"id": gid, "variant": "brazilian", "rated": True, "status": "mate", "winner": "white", "lastMoveAt": int(end * 1000),
+            "players": {"white": {"user": {"id": "kid", "name": "kid"}}, "black": {"user": {"id": "rival", "name": "rival"}}},
+            "moves": " ".join(["32-28"] * 40)}
+
+
+def fetch_damas(url):
+    if "/api/games/" not in url:
+        return json.dumps({"username": "kid"})
+    return "".join(json.dumps(g) + "\n" for g in DAMAS)
+
 
 def main():
     d = tempfile.mkdtemp()
@@ -68,7 +83,7 @@ def main():
     store = Store(d)
     store.set_password("senha-forte")
     store.update_config({
-        "chess": {"username": "kid", "min_wins": 2, "unlock_minutes": 90},
+        "chess": {"username": "kid", "minutes_per_win": 45},
         "summary": {"min_words": 12, "unlock_minutes": 30},
         "blocked_domains": ["youtube.com", "tiktok.com"], "blocked_processes": ["discord.exe", "steam.exe"],
         "ai": {"api_key": "x"},
@@ -78,7 +93,7 @@ def main():
     fake_root = make_root(__version__, "1.0.0")
     os.environ["PORTAO_ROOT"] = fake_root
     restarted = threading.Event()
-    guard = Guard(store, fetch=fetch, ai=FakeAI(), ops=ops, get=gh.get, restart=restarted.set)
+    guard = Guard(store, fetch=fetch, damas=fetch_damas, ai=FakeAI(), ops=ops, get=gh.get, restart=restarted.set)
     server = make_server(guard, 0)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     api = ApiClient(server.server_address[1])
@@ -90,19 +105,56 @@ def main():
     check(pump(root, lambda: bool(app.st)), "interface recebeu o estado do serviço")
     check("bloqueado" in app.head.cget("text"), f"cabeçalho: {app.head.cget('text')!r}")
     check(len(app.nb.tabs()) == 2, "duas abas (xadrez e resumo)")
+    check(not app.btn_pause.winfo_ismapped(), "sem tempo, sem botão de pausar")
     shot(root, "1_bloqueado_xadrez")
 
     # --- xadrez: 1 vitória não basta, 2 liberam
     now = time.time()
     GAMES[:] = [game("g1", now - 300)]
     app.btn_check.invoke()
-    check(pump(root, lambda: "1 de 2" in app.chess_res.cget("text")), f"1 vitória: {app.chess_res.cget('text')!r}")
-    shot(root, "2_xadrez_falta_vitoria")
+    check(pump(root, lambda: "+45 min" in app.chess_res.cget("text")), f"1 vitória soma 45 min: {app.chess_res.cget('text')!r}")
+    shot(root, "2_xadrez_vitoria")
     guard.chess_last = 0
     GAMES[:] = [game("g1", now - 300), game("g2", now - 200)]
     app.btn_check.invoke()
-    check(pump(root, lambda: "Liberado" in app.head.cget("text")), f"2 vitórias liberam: {app.head.cget('text')!r}")
+    check(pump(root, lambda: "Liberado" in app.head.cget("text")), f"liberado: {app.head.cget('text')!r}")
     shot(root, "3_liberado")
+
+    # --- pausar e retomar
+    asked = []
+    pause_answer = [False]
+    real_ask = ui.messagebox.askyesno
+    ui.messagebox.askyesno = lambda *a, **k: asked.append(a[0]) or pause_answer[0]
+    check(app.btn_pause.winfo_ismapped() and app.btn_pause.cget("text") == "Pausar", "com tempo, aparece o botão Pausar")
+    app.btn_pause.invoke()
+    root.update()
+    check(len(asked) == 1 and not store.state["paused"], "dizendo não na confirmação: não pausa")
+    pause_answer[0] = True
+    app.btn_pause.invoke()
+    check(pump(root, lambda: "Pausado" in app.head.cget("text")), f"pausado: {app.head.cget('text')!r}")
+    check(app.btn_pause.cget("text") == "Retomar" and ops.hosts == ["youtube.com", "tiktok.com"], "pausado liga o bloqueio na hora")
+    frozen = app.head.cget("text")
+    pump(root, lambda: False, 2.2)
+    check(app.head.cget("text") == frozen, "pausado: o contador não anda")
+    shot(root, "3b_pausado")
+    app.btn_pause.invoke()
+    check(pump(root, lambda: "Liberado" in app.head.cget("text")), f"retomado: {app.head.cget('text')!r}")
+    check(ops.hosts == [], "retomar solta o bloqueio na hora")
+    ui.messagebox.askyesno = real_ask
+
+    # --- damas: a aba aparece quando o responsável liga o desafio
+    store.relock("teste")
+    store.update_config({"draughts": {"enabled": True, "username": "kid", "minutes_per_win": 20}})
+    check(pump(root, lambda: len(app.nb.tabs()) == 3), "três abas com damas ligado")
+    app.nb.select(app.tab_draughts)
+    DAMAS[:] = [damas_game("d1", time.time() - 100)]
+    app.btn_check_d.invoke()
+    check(pump(root, lambda: "+20 min" in app.draughts_res.cget("text")), f"vitória em damas soma: {app.draughts_res.cget('text')!r}")
+    check(pump(root, lambda: "Liberado" in app.head.cget("text")), "libera o uso")
+    shot(root, "3c_damas")
+    store.relock("teste")
+    pump(root, lambda: "bloqueado" in app.head.cget("text"), 4)
+    shot(root, "3d_damas_bloqueado")
 
     # --- resumo: bloqueio de colar, perguntas de acompanhamento, aprovação
     store.relock("teste")
@@ -137,7 +189,7 @@ def main():
     app.open_admin()
     check(pump(root, lambda: app.admin is not None), "painel do responsável abriu com a senha certa")
     a = app.admin
-    a.v["chess.min_wins"].set("5")
+    a.v["chess.minutes_per_win"].set("25")
     a.v["chess.username"].set("outro_nome")
     a.doms.insert("end", "\nhttps://www.twitch.tv/x\nlixo")
     a.procs.insert("end", "\nexplorer.exe\nroblox")
@@ -147,13 +199,22 @@ def main():
     shot(root, "6_admin_geral")
     a.nb.select(1)
     shot(root, "7_admin_xadrez")
+    a.nb.select(2)
+    pump(root, lambda: False, 0.3)
+    shot(root, "7b_admin_damas")
+    a.test_draughts()
+    check(pump(root, lambda: "Conta encontrada" in a.status.cget("text")), f"testar conta do Lidraughts: {a.status.cget('text')!r}")
+    a.v["draughts.minutes_per_win"].set("35")
+    a.v["dv.russian"].set(True)
     a.save()
-    check(pump(root, lambda: store.config["chess"]["min_wins"] == 5), "salvar no painel altera a configuração")
+    check(pump(root, lambda: store.config["chess"]["minutes_per_win"] == 25), "salvar no painel altera a configuração")
     check(store.config["chess"]["username"] == "outro_nome", "usuário do Chess.com salvo")
+    d_cfg = store.config["draughts"]
+    check(d_cfg["minutes_per_win"] == 35 and d_cfg["variants"] == ["brazilian", "standard", "russian"] and d_cfg["enabled"], f"damas salvo pelo painel: {d_cfg}")
     check("twitch.tv" in store.config["blocked_domains"] and "lixo" not in store.config["blocked_domains"], "sites limpos")
     check("explorer.exe" not in store.config["blocked_processes"] and "roblox" in store.config["blocked_processes"], "programa do sistema recusado")
     check(pump(root, lambda: bool(warned)), "avisos mostrados ao responsável")
-    a.nb.select(4)
+    a.nb.select(5)
     shot(root, "8_admin_bloqueios")
 
     # --- lista de bloqueio do GitHub, idade e limite diário (campos novos do painel)
@@ -172,11 +233,11 @@ def main():
     a.blocklist_open()
     check(opened == ["https://github.com/dono/portao/edit/main/bloqueios.txt"], f"botão abre o arquivo para editar: {opened}")
     shot(root, "17_admin_bloqueios_github")
-    a.nb.select(2)
-    shot(root, "18_admin_resumo")
     a.nb.select(3)
-    shot(root, "19_admin_ia")
+    shot(root, "18_admin_resumo")
     a.nb.select(4)
+    shot(root, "19_admin_ia")
+    a.nb.select(5)
 
     # --- tema: claro -> escuro (janelas abertas também mudam) e a escolha é lembrada
     check(app.btn_theme.cget("text") == "Tema: automático" and theme.P.name == "light", "começa no automático (claro neste sistema)")
@@ -195,19 +256,19 @@ def main():
     check(st.lookup("Card.TFrame", "background") == D["card"] and st.lookup("Treeview", "fieldbackground") == D["field"], "cartões e tabela")
     check(theme.load_mode() == "dark", "escolha salva para a próxima abertura")
     shot(root, "20_escuro_admin_bloqueios")
-    a.nb.select(2)
+    a.nb.select(3)
     shot(root, "21_escuro_admin_resumo")
-    a.nb.select(5)
+    a.nb.select(6)
     pump(root, lambda: bool(a.tree.get_children()), 3)
     shot(root, "22_escuro_admin_historico")
-    a.nb.select(6)
+    a.nb.select(7)
     shot(root, "23_escuro_admin_resumos")
-    a.nb.select(4)
     a.nb.select(5)
+    a.nb.select(6)
     pump(root, lambda: bool(a.tree.get_children()), 3)
     check(bool(a.tree.get_children()), "histórico preenchido")
     shot(root, "9_admin_historico")
-    a.nb.select(6)
+    a.nb.select(7)
     pump(root, lambda: a.sum_list.size() > 0, 3)
     check(a.sum_list.size() == 1, "resumo aprovado aparece para o responsável ler")
     a.sum_list.selection_set(0)
@@ -219,7 +280,7 @@ def main():
     check(pump(root, lambda: not store.locked()), "botão 'liberar por N min' funciona")
 
     # --- aba Atualização: avisar, instalar só com confirmação, voltar
-    a.nb.select(7)
+    a.nb.select(8)
     shot(root, "24_escuro_admin_atualizacao")
     check(pump(root, lambda: "Versão instalada" in a.ver_lbl.cget("text")), f"versão instalada: {a.ver_lbl.cget('text')!r}")
     check("1.0.0" in a.prev_lbl.cget("text"), f"versão anterior: {a.prev_lbl.cget('text')!r}")

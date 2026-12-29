@@ -111,20 +111,23 @@ class Core(unittest.TestCase):
         self.assertEqual(self.s.grant(60, "t", now=NOW), 3600)
         self.assertEqual(self.s.grant(30, "t", now=NOW), 5400)
         self.assertEqual(self.s.grant(60, "t", now=NOW), 6000, "teto de 100 min")
-        self.assertFalse(self.s.locked(NOW + 5999))
-        self.assertTrue(self.s.locked(NOW + 6000))
+        self.s.consume(5999)
+        self.assertFalse(self.s.locked())
+        self.s.consume(5)
+        self.assertTrue(self.s.locked())
+        self.assertEqual(self.s.remaining(), 0, "nunca fica negativo")
 
     def test_update_config_cleans_and_never_sets_password(self):
         self.s.set_password("abcdef")
         w = self.s.update_config({
-            "password": "hack", "mode": "screen", "chess": {"min_wins": "5", "username": "x y", "time_classes": ["blitz", "foo"]},
+            "password": "hack", "mode": "screen", "chess": {"minutes_per_win": "5", "username": "x y", "time_classes": ["blitz", "foo"]},
             "blocked_domains": ["https://www.Discord.com/app", "lixo"], "blocked_processes": "Steam\nexplorer.exe\nPython.exe",
             "evil": 1, "ai": {"provider": "nada", "base_url": "ftp://x"},
         })
         c = self.s.config
         self.assertTrue(self.s.check_password("abcdef"))
         self.assertEqual(c["mode"], "screen")
-        self.assertEqual(c["chess"]["min_wins"], 5)
+        self.assertEqual(c["chess"]["minutes_per_win"], 5)
         self.assertEqual(c["chess"]["time_classes"], ["blitz"])
         self.assertEqual(c["chess"]["username"], "")
         self.assertEqual(c["blocked_domains"], ["discord.com"])
@@ -236,7 +239,7 @@ class GuardApi(unittest.TestCase):
         cls.store = Store(cls.d)
         cls.store.set_password("senha-forte")
         cls.store.update_config({
-            "chess": {"username": "kid", "min_wins": 2, "unlock_minutes": 90},
+            "chess": {"username": "kid", "minutes_per_win": 45},
             "summary": {"min_words": 10, "unlock_minutes": 30},
             "blocked_domains": ["youtube.com"], "blocked_processes": ["discord"],
             "ai": {"api_key": "x"},
@@ -296,22 +299,24 @@ class GuardApi(unittest.TestCase):
     # -- xadrez
     def test_chess_flow(self):
         t = time.time() - 600
+        r = self.api.call("/api/chess/check", {})
+        self.assertFalse(r["ok"], "sem vitória, sem tempo")
+        self.assertTrue(self.api.status()["locked"])
+        self.guard.chess_last = 0
         self.__class__.games = [game("g1", t)]
         r = self.api.call("/api/chess/check", {})
-        self.assertFalse(r["ok"])
-        self.assertEqual((r["found"], r["needed"]), (1, 2))
-        self.assertTrue(self.api.status()["locked"])
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["added"], 45)
+        self.assertAlmostEqual(r["remaining"], 45 * 60, delta=5)
+        self.assertFalse(self.api.status()["locked"])
         self.guard.chess_last = 0
         self.__class__.games = [game("g1", t), game("g2", t + 1), game("g3", t + 2)]
         r = self.api.call("/api/chess/check", {})
-        self.assertTrue(r["ok"], r)
-        self.assertAlmostEqual(r["remaining"], 90 * 60, delta=5)
-        self.assertFalse(self.api.status()["locked"])
-        self.assertEqual(self.store.state["consumed_games"], ["g1", "g2"])
+        self.assertEqual(r["added"], 90, "g1 já foi usada; g2 e g3 somam")
+        self.assertAlmostEqual(r["remaining"], 135 * 60, delta=5)
+        self.assertEqual(self.store.state["consumed_games"], ["g1", "g2", "g3"])
         self.guard.chess_last = 0
-        r = self.api.call("/api/chess/check", {})
-        self.assertFalse(r["ok"], "g1/g2 já usadas; sobrou só g3")
-        self.assertEqual(r["found"], 1)
+        self.assertFalse(self.api.call("/api/chess/check", {})["ok"], "cada vitória só vale uma vez")
 
     def test_chess_rate_limit(self):
         self.api.call("/api/chess/check", {})
@@ -379,11 +384,11 @@ class GuardApi(unittest.TestCase):
 
     def test_admin_save_keeps_key_and_grants(self):
         pw = "senha-forte"
-        r = self.api.call("/api/admin/save", {"password": pw, "config": {"ai": {"api_key": "", "model": "m2"}, "chess": {"min_wins": 4}}})
+        r = self.api.call("/api/admin/save", {"password": pw, "config": {"ai": {"api_key": "", "model": "m2"}, "chess": {"minutes_per_win": 4}}})
         self.assertTrue(r["ok"])
         self.assertEqual(self.store.config["ai"]["api_key"], "x")
         self.assertEqual(self.store.config["ai"]["model"], "m2")
-        self.api.call("/api/admin/save", {"password": pw, "config": {"chess": {"min_wins": 2}}})
+        self.api.call("/api/admin/save", {"password": pw, "config": {"chess": {"minutes_per_win": 45}}})
         r = self.api.call("/api/admin/grant", {"password": pw, "minutes": 10})
         self.assertTrue(r["ok"])
         self.assertFalse(self.api.status()["locked"])
@@ -405,12 +410,13 @@ class GuardApi(unittest.TestCase):
         self.guard.tick()
         self.assertEqual(self.ops.hosts, [])
 
-    def test_clock_rollback_revokes(self):
-        self.store.grant(120, "t", now=NOW)
+    def test_clock_rollback_keeps_balance_and_closes_play_window(self):
+        self.store.grant(120, "t")
         self.guard.tick(now=NOW + 3600)
-        self.assertFalse(self.store.locked(NOW + 3600))
+        self.store.state["challenge_until"] = NOW + 3700
         self.guard.tick(now=NOW + 60)  # relógio voltou 1 h
-        self.assertEqual(self.store.state["unlocked_until"], 0)
+        self.assertEqual(self.store.state["challenge_until"], 0)
+        self.assertAlmostEqual(self.store.remaining(), 7200, delta=5, msg="o saldo não depende do relógio")
 
     def test_screen_mode_play_window_and_disconnect(self):
         self.store.update_config({"mode": "screen", "play_window_minutes": 30, "play_windows_per_day": 2})

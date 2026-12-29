@@ -1,22 +1,39 @@
 # Portão
 
-Libera o computador só depois de um desafio:
+Libera tempo de uso do computador em troca de desafios:
 
-- **Xadrez:** a pessoa precisa ter ganhado N partidas no Chess.com (conta fixa, partidas recentes, com ranking, com um mínimo de lances). Cada vitória só vale uma vez.
+- **Xadrez:** cada vitória no Chess.com soma minutos (conta fixa, partidas recentes, com ranking, com um mínimo de lances). Cada vitória só vale uma vez.
+- **Damas:** o mesmo, com vitórias no Lidraughts (lidraughts.org). Começa desligado: ligue em *Responsável > Damas*.
 - **Resumo:** a pessoa escreve, com as próprias palavras, o resumo de um livro, filme ou série. Uma IA avalia pensando na idade de quem escreve (padrão: **criança de 10 anos**) e, se o resumo parecer plausível, faz 2 perguntas simples sobre detalhes antes de aprovar. Não dá para colar texto no campo.
 
-Cada desafio libera um tempo (configurável). Os tempos **somam**, até um teto. Quando acaba, o bloqueio volta.
+Os tempos **somam** num saldo, até um teto (configurável). Quando o saldo acaba, o bloqueio volta.
+
+## O tempo só é gasto durante o uso
+
+- O saldo diminui enquanto o computador está em uso. Ele **não** diminui com o PC desligado ou suspenso, com o Windows na tela de login ou bloqueado (`Win+L`), nem pausado.
+- **Pausar / Retomar:** botão no alto da janela do Portão (e no contador do modo tela cheia). Pausado, o saldo fica guardado e **o bloqueio fica ligado**, como se não houvesse tempo. Ao pausar, os programas da lista são fechados, então salve antes.
+- Ficar parado sem mexer no PC **conta** como uso (assistir a um vídeo também é ficar parado). Para não gastar, pause ou bloqueie o Windows.
+- Vindo da 1.2.x: o tempo que ainda estava liberado vira saldo, e "N vitórias = M minutos" vira "M/N minutos por vitória". Se você voltar da 1.3.0 para a 1.2.x, o saldo guardado se perde (o PC fica bloqueado): dê o tempo de volta pelo painel.
+- Se o saldo estiver perto do teto, as vitórias que não cabem não são gastas: dá para verificar de novo depois (dentro da janela de horas).
+
+## Damas no Lidraughts
+
+A conferência usa a API pública do Lidraughts, sem chave. Em *Responsável > Damas*: usuário, minutos por vitória, tipos de damas que valem e se vitória contra o computador vale (e a partir de qual nível, de 1 a 8).
+
+- Contra pessoas, por padrão só vale partida com ranking. Adversário anônimo nunca vale.
+- Contra o computador nunca há ranking, e, pelo código do site, ele **não joga a brasileira nem a russa**: só a internacional (100 casas) e algumas variantes.
+- Não contam: empate, rival que saiu ou não começou, partida montada a partir de uma posição e partida curta.
 
 ## Dois modos de bloqueio
 
 | Modo | O que acontece quando está bloqueado |
 |---|---|
 | **Programas e sites** (padrão) | Os programas da sua lista (ex.: `discord.exe`, `steam.exe`) são encerrados na hora e os sites da lista (ex.: `youtube.com`) não abrem. O resto do PC funciona (escola, trabalho). Quando algo é bloqueado, a janela do Portão aparece. |
-| **Tela cheia** | Uma tela cheia cobre tudo. Para jogar xadrez há uma "janela de jogo" (padrão: 45 min, até 3 por dia); depois a pessoa volta e clica em verificar. Se fecharem o Portão pelo Gerenciador de Tarefas, o Windows volta para a tela de login em até ~45 s. |
+| **Tela cheia** | Uma tela cheia cobre tudo. Para jogar xadrez ou damas há uma "janela de jogo" (padrão: 45 min, até 3 por dia); depois a pessoa volta e clica em verificar. Se fecharem o Portão pelo Gerenciador de Tarefas, o Windows volta para a tela de login em até ~45 s. |
 
 ## Como funciona por dentro
 
-- **Serviço** (`portao_guard`): roda como administrador (SYSTEM). Guarda a configuração e a senha, aplica o bloqueio e **faz as verificações** (consulta o Chess.com, chama a IA). Só ele escreve em `C:\ProgramData\Portao`, pasta que usuário comum não lê nem altera.
+- **Serviço** (`portao_guard`): roda como administrador (SYSTEM). Guarda a configuração e a senha, aplica o bloqueio e **faz as verificações** (consulta o Chess.com e o Lidraughts, chama a IA). Só ele escreve em `C:\ProgramData\Portao`, pasta que usuário comum não lê nem altera.
 - **Interface** (`portao_ui`): roda na conta da pessoa e só mostra a tela e envia pedidos ao serviço pela porta local `127.0.0.1:47615`. Mesmo que alguém altere ou feche a interface, quem decide se o PC está liberado é o serviço.
 - A chave da IA fica só no serviço.
 - **Pastas:** o código de cada versão fica em `C:\Program Files\Portao\versions\X.Y.Z`. Os arquivos `current.txt` e `previous.txt` dizem qual é a versão ativa e qual é a anterior. Os dois lançadores (`portao_guard.pyw` e `portao_ui.pyw`) são pequenos, quase nunca mudam e escolhem a versão ativa. Configuração, senha e histórico ficam em `ProgramData` e **nunca** são tocados por atualizações.
@@ -51,7 +68,7 @@ roblox.com
 
 - Sem cabeçalho, o que termina em `.exe` é programa e o resto é site.
 - A lista do GitHub **soma** à do painel (nada do painel é apagado). Tirar a linha do arquivo tira o bloqueio daquela entrada. Para desligar a leitura do arquivo, desmarque a opção na aba *Bloqueios*.
-- São ignorados, e aparecem no painel como "linha(s) ignorada(s)": entradas inválidas, programas do Windows e **sites de que o próprio Portão precisa** (Chess.com, GitHub, Anthropic e o servidor da IA, se você usar outro). Isso evita que um erro seu na lista bloqueie as verificações ou as atualizações.
+- São ignorados, e aparecem no painel como "linha(s) ignorada(s)": entradas inválidas, programas do Windows e **sites de que o próprio Portão precisa** (Chess.com, Lidraughts, GitHub, Anthropic e o servidor da IA, se você usar outro). Isso evita que um erro seu na lista bloqueie as verificações ou as atualizações.
 - Limites: 64 KB e 500 entradas por tipo. Se o GitHub estiver fora do ar ou o arquivo sumir, vale a última lista que funcionou, e o painel mostra o motivo.
 - Como o repositório é público, **qualquer pessoa vê o conteúdo do arquivo**. Não ponha nada que você não queira expor. Quem controla sua conta do GitHub controla essa lista (ative a verificação em duas etapas), mas essa lista só **acrescenta bloqueios**: ela não libera nada nem muda senha ou configuração (o pior caso é bloquear programas comuns do dia a dia, e dá para desligar a opção no painel).
 
@@ -76,25 +93,27 @@ O instalador pede a **senha do responsável**, copia o programa para `C:\Program
 
 **4. Configurar.** Abra o atalho, clique em **Responsável** (canto inferior direito) e digite a senha:
 
-- **Xadrez:** escreva o usuário do Chess.com e clique em *Testar conta*. Defina vitórias necessárias, janela de horas (até cerca de 30 dias) e tempo liberado.
+- **Xadrez:** escreva o usuário do Chess.com e clique em *Testar conta*. Defina quantos minutos cada vitória soma e a janela de horas (até cerca de 30 dias).
+- **Damas** (opcional): marque *Ativar*, escreva o usuário do Lidraughts e clique em *Testar conta*.
 - **IA:** escolha o provedor e clique em *Salvar e testar IA*. Duas opções:
   - **Anthropic (Claude):** cole uma chave de API de console.anthropic.com. O modelo padrão é `claude-haiku-5-5` (pequeno e barato; cada avaliação usa pouco texto, confira o preço no painel da Anthropic).
   - **Compatível com OpenAI, como o Ollama:** roda no próprio PC, sem custo. O endereço padrão `http://localhost:11434/v1` é o do Ollama. Use um modelo que entenda bem português; modelos pequenos avaliam pior.
 - **Bloqueios:** um programa por linha (nome que aparece no Gerenciador de Tarefas > aba Detalhes) e um site por linha. O Portão bloqueia o domínio e o `www.`; subdomínios como `m.site.com` precisam ser listados. Programas do sistema (explorer, python, etc.) são recusados de propósito.
-- **Geral:** escolha o modo e o teto de tempo acumulado. Aqui também ficam "Liberar por N min", "Bloquear agora" e trocar a senha.
-- **Histórico** e **Resumos aprovados:** você vê tudo o que foi liberado, as tentativas reprovadas e o texto completo de cada resumo aprovado, com as perguntas e respostas. Vale ler de vez em quando.
+- **Geral:** escolha o modo e o máximo de tempo guardado. Aqui também ficam "Dar mais N min", "Zerar tempo e bloquear" e trocar a senha.
+- **Histórico** e **Aprovados:** você vê tudo o que foi liberado, as tentativas reprovadas e o texto completo de cada resumo aprovado, com as perguntas e respostas. Vale ler de vez em quando.
 
 ## Teste antes de entregar o PC (10 minutos)
 
 Faça com a conta da pessoa logada e você ao lado.
 
-1. Em *Bloqueios*, ponha `notepad.exe` e um site qualquer, salve e clique em *Bloquear agora*. Abra o Bloco de Notas: ele deve fechar e a janela do Portão deve aparecer. O site deve parar de abrir.
-2. *Liberar por 1 min*: o Bloco de Notas abre e funciona; depois de 1 minuto o bloqueio volta.
-3. *Testar conta* mostra "Conta encontrada". Jogue uma partida de teste com `Vitórias necessárias = 1` e verifique.
-4. *Salvar e testar IA* responde "A IA respondeu: OK". Faça um resumo de teste de verdade.
-5. Só então troque para os valores definitivos. Teste o modo tela cheia por último e com você presente: a conta de administrador **também** vê a tela de bloqueio, e você sai dela em *Responsável > Liberar* ou trocando o modo.
+1. Em *Bloqueios*, ponha `notepad.exe` e um site qualquer, salve e clique em *Zerar tempo e bloquear*. Abra o Bloco de Notas: ele deve fechar e a janela do Portão deve aparecer. O site deve parar de abrir.
+2. *Dar mais 3 min*: o Bloco de Notas abre e funciona. Clique em *Pausar*: ele fecha e o tempo para; *Retomar* volta a contar.
+3. Com tempo sobrando, aperte `Win+L`, espere 1 minuto e entre de novo: o tempo deve estar quase igual. Depois use normalmente e veja o tempo diminuir até o bloqueio voltar.
+4. *Testar conta* mostra "Conta encontrada". Jogue uma partida de teste e verifique.
+5. *Salvar e testar IA* responde "A IA respondeu: OK". Faça um resumo de teste de verdade.
+6. Só então troque para os valores definitivos. Teste o modo tela cheia por último e com você presente: a conta de administrador **também** vê a tela de bloqueio, e você sai dela em *Responsável > Dar mais* ou trocando o modo.
 
-> **Aviso de transparência:** a lógica (regras, Chess.com, IA, serviço, interface) foi testada automaticamente em Linux. As partes que só existem no Windows (instalador, tarefa agendada, encerrar programas, arquivo `hosts`, sair da sessão em tela cheia) foram escritas com cuidado mas **não foram executadas em um Windows real**. Por isso o teste acima: se algo se comportar diferente, o `guard.log` (abaixo) diz o que houve.
+> **Aviso de transparência:** a lógica (regras, Chess.com, damas, IA, serviço, interface) foi testada automaticamente em Linux. As partes que só existem no Windows (instalador, tarefa agendada, encerrar programas, arquivo `hosts`, perceber o Windows bloqueado, sair da sessão em tela cheia) foram escritas com cuidado mas **não foram executadas em um Windows real**. Por isso o teste acima: se algo se comportar diferente, o `guard.log` (abaixo) diz o que houve.
 
 ## Atualizações e como voltar atrás
 
@@ -127,10 +146,11 @@ Saiba os limites antes de confiar:
 - **Quem é administrador ou tem a senha dele** desativa tudo. Por isso as duas contas.
 - **Modo de segurança do Windows** e **iniciar por outro sistema ou pendrive**: o serviço não roda lá. Uma proteção extra é senha na BIOS/UEFI e, se quiser, rodar `reagentc /disable` como administrador, que costuma tirar o menu de recuperação (reative com `reagentc /enable`). É também a sua rota de resgate se algo der errado.
 - **Xadrez:** não dá para saber se quem jogou foi a pessoa ou um programa/amigo. O Portão exige partidas com ranking, com um mínimo de lances, e ignora vitória por abandono do rival, mas isso só dificulta. A conta fica fixa; para trocar, só pelo painel.
+- **Damas:** as mesmas ressalvas. A conferência foi escrita a partir do código aberto do site e testada com respostas simuladas, **não contra o site real**: use *Testar conta* e jogue uma partida de teste antes de confiar.
 - **Resumo:** a IA pode ser enganada por um texto bem feito, e a pessoa pode pedir o resumo a outra IA e digitar. As perguntas de acompanhamento e a regra de não repetir a obra ajudam, e você pode ler os resumos no painel. Bloquear a colagem é um desestímulo, não uma garantia.
 - **Sites:** o bloqueio é feito no arquivo `hosts`. VPN, proxy, navegador portátil na pasta do usuário ou um subdomínio fora da lista contornam. Programas: um programa renomeado escapa do nome na lista.
 - **Outros aparelhos** (celular, outro PC) não são afetados.
-- **Relógio:** usuário comum não muda a hora do Windows; se o relógio voltar mais de 5 minutos, o Portão cancela o tempo liberado.
+- **Relógio:** usuário comum não muda a hora do Windows; o saldo não depende do relógio; se ele voltar mais de 5 minutos, o Portão só fecha a janela de jogo aberta.
 - **Downloads:** não há bloqueio de download em si. Quem é conta padrão não instala programas sem a senha de administrador; para bloquear um site de download, ponha o domínio na lista.
 
 ## Dia a dia
@@ -146,7 +166,7 @@ Saiba os limites antes de confiar:
 | O instalador não acha o Python | Ele lista o que encontrou e por que não serviu (por exemplo, sem tkinter). Rode `py install 3.14` (install manager) ou instale pelo *Windows installer*; ou aponte o caminho: `.\instalar.ps1 -Python "C:\caminho\python.exe"`. Python da Microsoft Store não serve. |
 | "O serviço do Portão não está respondendo" | Agendador de Tarefas > `PortaoGuard` está em execução? Veja `C:\ProgramData\Portao\guard.log`. A porta 47615 pode estar em uso por outro programa (`$env:PORTAO_PORT` muda a porta nos dois lados). |
 | Site não bloqueia | O serviço precisa ser administrador (`guard.log` mostra erro de permissão no `hosts`). Reinicie o navegador. |
-| "Usuário não encontrado" | Confira o nome da conta em `chess.com/member/NOME`. |
+| "Usuário não encontrado" | Confira o nome da conta em `chess.com/member/NOME` ou `lidraughts.org/@/NOME`. |
 | Vitória recém-jogada não aparece | O Chess.com pode levar um tempo para publicar; espere 1 a 2 minutos e verifique de novo. |
 | Erro da IA (por exemplo "HTTP 400") | Chave, crédito, nome do modelo ou internet. *Salvar e testar IA* mostra o "Motivo informado pela IA", que é a mensagem do próprio servidor. "Credit balance is too low" significa conta da API sem crédito: **a assinatura do Claude (claude.ai) não inclui a API**, o crédito é comprado à parte no Claude Console, em Billing. "model: ..." significa nome de modelo errado na aba *IA*. |
 | "O limite de N avaliações por dia já foi usado" | É o teto da aba *IA* protegendo a sua conta. Aumente o número ou espere o dia seguinte (a contagem é das últimas 24 horas). |
@@ -160,7 +180,7 @@ Saiba os limites antes de confiar:
 
 ## Privacidade
 
-Ficam no PC: configuração, histórico e os resumos aprovados (`C:\ProgramData\Portao`). Saem do PC: o nome da conta do Chess.com (consulta à API pública, somente leitura) e o texto dos resumos e das respostas, enviados ao provedor de IA que você escolher (se usar o Ollama local, nada sai).
+Ficam no PC: configuração, histórico e os resumos aprovados (`C:\ProgramData\Portao`). Saem do PC: o nome da conta do Chess.com e do Lidraughts (consulta às APIs públicas, somente leitura) e o texto dos resumos e das respostas, enviados ao provedor de IA que você escolher (se usar o Ollama local, nada sai).
 
 ## Desinstalar
 
@@ -169,11 +189,11 @@ PowerShell como administrador, na pasta do instalador: `.\desinstalar.ps1`. Ele 
 ## Para quem quiser mexer no código
 
 ```
-python -m unittest discover -s tests -v                       # lógica, serviço, atualização e lançadores (68 testes)
+python -m unittest discover -s tests -v                       # lógica, serviço, atualização e lançadores (135 testes)
 xvfb-run -a python tests/smoke_gui.py [pasta_de_capturas]     # abre a interface de verdade e clica (precisa de display)
 python -m portao selftest                                     # o mesmo autoteste que o atualizador roda antes de instalar
 ```
-`portao/core.py` (regras e estado), `chess_check.py`, `ai_check.py`, `osops.py` (Windows), `guard.py` (serviço e API local), `ui.py` (telas), `updater.py` (baixar, conferir e trocar de versão), `selftest.py`.
+`portao/core.py` (regras e estado), `chess_check.py`, `draughts_check.py`, `ai_check.py`, `osops.py` (Windows), `guard.py` (serviço e API local), `ui.py` (telas), `updater.py` (baixar, conferir e trocar de versão), `selftest.py`.
 
 **Publicar uma versão** (só depois de testada e aprovada):
 

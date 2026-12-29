@@ -29,7 +29,7 @@ def run(expected_version=None):
                     compile(fh.read(), f, "exec")
 
     def imports():
-        for m in ("core", "chess_check", "ai_check", "osops", "client", "updater", "blocklist", "theme", "guard"):
+        for m in ("core", "chess_check", "draughts_check", "ai_check", "osops", "client", "updater", "blocklist", "theme", "guard"):
             importlib.import_module("portao." + m)
         try:
             import tkinter  # noqa: F401
@@ -53,9 +53,12 @@ def run(expected_version=None):
             s = Store(d)
             s.set_password("senha-de-teste")
             assert s.check_password("senha-de-teste") and not s.check_password("outra")
-            assert s.update_config({"chess": {"min_wins": 2}, "blocked_domains": ["exemplo.com"]}) == []
+            assert s.update_config({"chess": {"minutes_per_win": 2}, "blocked_domains": ["exemplo.com"]}) == []
             s.grant(5, "selftest")
             assert not s.locked()
+            s.set_paused(True)
+            assert s.locked() and s.remaining() == 300
+            s.set_paused(False)
             hosts = os.path.join(d, "hosts")
             assert osops.apply_hosts(["exemplo.com"], hosts) and osops.apply_hosts([], hosts)
             assert chess_check.count_moves("[a \"b\"]\n\n1. e4 e5 2. Nf3 1-0") == 2
@@ -100,6 +103,9 @@ class _NoOps:
         pass
 
     def disconnect_active_session(self):
+        return False
+
+    def session_away(self):
         return False
 
 

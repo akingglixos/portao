@@ -16,11 +16,13 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
-from . import INSTALLER_LEVEL, __version__, ai_check, blocklist, chess_check, osops, updater
+from . import INSTALLER_LEVEL, __version__, ai_check, blocklist, chess_check, draughts_check, osops, updater
 from .client import PORT
 from .core import Store, data_dir
 
 TICK = 3  # segundos entre verificações
+MAX_STEP = 15  # máximo descontado de uma vez: PC suspenso ou desligado não gasta saldo
+SAVE_EVERY = 10  # de quantos em quantos segundos o saldo vai para o disco
 UI_TIMEOUT = 45  # modo tela cheia: sem sinal da interface por tanto tempo => sai da sessão
 DISCONNECT_GRACE = 90  # tempo para a interface subir depois de entrar no Windows
 MAX_BODY = 200_000
@@ -45,8 +47,16 @@ def err(code, message):
 
 
 class Guard:
-    def __init__(self, store, fetch=None, ai=None, ops=None, hosts_path=None, get=None, restart=None):
+    def __init__(self, store, fetch=None, ai=None, ops=None, hosts_path=None, get=None, restart=None, damas=None, mono=None):
         self.store = store
+        self.damas = damas or draughts_check.fetch_text
+        self.mono = mono or time.monotonic
+        self._mark = self.mono()
+        self._saved_balance = self._mark
+        self.away = False
+        self.draughts_last = 0.0
+        self.draughts_lock = threading.Lock()
+        self.enforce_lock = threading.Lock()
         self.get = get or updater.http_get
         self.restart_hook = restart or (lambda: os._exit(RESTART_CODE))
         self._upd_busy = threading.Lock()
@@ -72,43 +82,100 @@ class Guard:
         now = now or time.time()
         s, c = self.store, self.store.config
         st = s.state
-        locked = s.locked(now)
+        locked = s.locked()
         playing = locked and s.playing(now)
         starts = [t for t in st["play_starts"] if now - t < 86400]
+        chess = {k: c["chess"][k] for k in ("enabled", "username", "window_hours", "min_moves", "rated_only", "minutes_per_win")}
+        # a interface da 1.2.x ainda lê estes dois até se reabrir na versão nova
+        chess.update(min_wins=1, unlock_minutes=chess["minutes_per_win"])
         return {
             "ok": True,
             "version": __version__,
             "locked": locked,
             "playing": playing,
-            "remaining": s.remaining(now),
+            "paused": bool(st["paused"]),
+            "counting": not locked and not self.away,
+            "remaining": s.remaining(),
             "play_remaining": max(0, int(st["challenge_until"] - now)) if playing else 0,
             "play_windows_left": max(0, c["play_windows_per_day"] - len(starts)),
             "mode": c["mode"],
             "has_password": s.has_password(),
-            "version": __version__,
             "update": self.update_brief(),
             "ai_ready": self.ai.configured(c["ai"]),
             "blocked_hits": st["blocked_hits"],
             "last_blocked": st["last_blocked"],
-            "chess": {k: c["chess"][k] for k in ("enabled", "username", "min_wins", "window_hours", "min_moves", "unlock_minutes", "rated_only")},
+            "chess": chess,
+            "draughts": {k: c["draughts"][k] for k in (
+                "enabled", "username", "window_hours", "min_moves", "rated_only", "minutes_per_win",
+                "variants", "allow_computer", "min_computer_level")},
             "summary": {k: c["summary"][k] for k in ("enabled", "min_words", "followup", "unlock_minutes", "block_paste")},
         }
 
+    # ------------------------------------------------------------------ saldo de tempo
+    def settle(self, now=None):
+        """Desconta do saldo o tempo de uso desde a última conta. Nada é descontado bloqueado,
+        pausado ou com a sessão do Windows bloqueada / na tela de login."""
+        s = self.store
+        with s.lock:
+            mono = self.mono()
+            step, self._mark = min(max(mono - self._mark, 0), MAX_STEP), mono
+            if s.locked() or self.away:
+                return
+            s.consume(step)
+            if s.state["balance"] <= 0:
+                s.log("lock", True, "o tempo acabou", now)
+                self._saved_balance = mono
+            elif mono - self._saved_balance >= SAVE_EVERY:
+                s.save_state()
+                self._saved_balance = mono
+
+    def grant(self, minutes, who, detail="", now=None):
+        self.settle(now)
+        return self.store.grant(minutes, who, detail, now)
+
+    def pause(self, now=None):
+        now = now or time.time()
+        with self.store.lock:
+            self.settle(now)
+            if self.store.state["balance"] <= 0:
+                err(400, "Não há tempo para pausar.")
+            if not self.store.state["paused"]:
+                self.store.set_paused(True, now)
+        self.enforce(not self.store.playing(now), now)
+        return {"ok": True, "remaining": self.store.remaining(), "message": "Tempo pausado. Ele fica guardado até você retomar."}
+
+    def resume(self, now=None):
+        now = now or time.time()
+        with self.store.lock:
+            self.settle(now)  # o que passou pausado não conta
+            if self.store.state["paused"]:
+                self.store.set_paused(False, now)
+        locked = self.store.locked()
+        self.enforce(locked, now)
+        return {"ok": True, "remaining": self.store.remaining(), "message": "Tempo retomado."}
+
     # ------------------------------------------------------------------ vigilância
+    def _is_away(self):
+        try:
+            return bool(self.ops.session_away())
+        except Exception:
+            return False  # na dúvida, o tempo conta
+
     def tick(self, now=None):
         now = now or time.time()
         s = self.store
         with s.lock:
             last = s.state.get("last_seen", 0)
-            if last and now < last - 300:
-                s.state["unlocked_until"] = 0
+            if last and now < last - 300:  # o saldo não depende do relógio, mas a janela de jogo depende
                 s.state["challenge_until"] = 0
-                s.log("lock", True, "relógio voltou no tempo; liberação cancelada", now)
+                s.log("lock", True, "relógio voltou no tempo; janela de jogo fechada", now)
             s.state["last_seen"] = now
             if now - self._saved_seen > 60:
                 s.save_state()
                 self._saved_seen = now
-        locked = s.locked(now) and not s.playing(now)
+        self.away = self._is_away()
+        self.settle(now)
+        locked = s.locked() and not s.playing(now)
         self.enforce(locked, now)
         self.maybe_check_updates(now)
         self.maybe_refresh_blocklist(now)
@@ -116,22 +183,23 @@ class Guard:
     def enforce(self, locked, now):
         s, c = self.store, self.store.config
         procs, doms = self.effective_blocks()
-        if locked:
-            killed = self.ops.kill_blocked(procs)
-            if killed:
-                with s.lock:
-                    s.state["blocked_hits"] += len(killed)
-                    s.state["last_blocked"] = killed[0]
-                    s.save_state()
-        try:
-            if self.ops.apply_hosts(doms if locked else [], self.hosts_path):
-                self.ops.flush_dns()
-        except OSError:
-            pass  # sem permissão (guard não está como administrador): o log do serviço já mostra
-        if c["mode"] == "screen" and locked:
-            if now - self.last_ui > UI_TIMEOUT and now - self.last_disc > DISCONNECT_GRACE:
-                self.ops.disconnect_active_session()
-                self.last_disc = now
+        with self.enforce_lock:  # o relógio do serviço e o botão de pausar podem chamar juntos
+            if locked:
+                killed = self.ops.kill_blocked(procs)
+                if killed:
+                    with s.lock:
+                        s.state["blocked_hits"] += len(killed)
+                        s.state["last_blocked"] = killed[0]
+                        s.save_state()
+            try:
+                if self.ops.apply_hosts(doms if locked else [], self.hosts_path):
+                    self.ops.flush_dns()
+            except OSError:
+                pass  # sem permissão (guard não está como administrador): o log do serviço já mostra
+            if c["mode"] == "screen" and locked:
+                if now - self.last_ui > UI_TIMEOUT and now - self.last_disc > DISCONNECT_GRACE:
+                    self.ops.disconnect_active_session()
+                    self.last_disc = now
 
     # ------------------------------------------------------------------ segurança
     def admin_ok(self, pw, now=None):
@@ -161,11 +229,10 @@ class Guard:
             self.store.state["ai_calls"] = self.ai_calls[-500:]
             self.store.save_state()
 
-    # ------------------------------------------------------------------ desafio: xadrez
+    # ------------------------------------------------------------------ desafios: xadrez e damas
     def chess_check(self, now=None):
         now = now or time.time()
-        s = self.store
-        cfg = s.config["chess"]
+        cfg = self.store.config["chess"]
         if not cfg["enabled"]:
             err(400, "O desafio de xadrez está desligado.")
         if not self.chess_lock.acquire(blocking=False):
@@ -175,33 +242,71 @@ class Guard:
                 err(429, "Aguarde alguns segundos antes de verificar de novo.")
             self.chess_last = now
             try:
-                wins = chess_check.find_wins(cfg["username"], cfg, s.state["consumed_games"], now, self.fetch)
+                wins = chess_check.find_wins(cfg["username"], cfg, self.store.state["consumed_games"], now, self.fetch)
             except chess_check.ChessError as e:
                 err(502, str(e))
-            need = cfg["min_wins"]
-            if len(wins) < need:
-                s.log("chess", False, f"{len(wins)}/{need} vitórias", now)
-                return {
-                    "ok": False, "found": len(wins), "needed": need,
-                    "message": f"Encontrei {len(wins)} de {need} vitórias válidas. Faltam {need - len(wins)}.",
-                }
-            with s.lock:
-                s.state["consumed_games"] = (s.state["consumed_games"] + [w["url"] for w in wins[:need]])[-500:]
-                secs = s.grant(cfg["unlock_minutes"], "xadrez", f"{need} vitórias em {cfg['username']}", now)
-            extra = len(wins) - need
-            msg = f"Liberado! {need} vitórias contadas."
-            if extra:
-                msg += f" Sobraram {extra} para a próxima liberação."
-            return {"ok": True, "found": len(wins), "needed": need, "remaining": secs, "message": msg}
+            return self._award("xadrez", cfg, wins, now)
         finally:
             self.chess_lock.release()
+
+    def draughts_check(self, now=None):
+        now = now or time.time()
+        cfg = self.store.config["draughts"]
+        if not cfg["enabled"]:
+            err(400, "O desafio de damas está desligado.")
+        if not self.draughts_lock.acquire(blocking=False):
+            err(429, "Já estou verificando. Aguarde.")
+        try:
+            if now - self.draughts_last < 20:
+                err(429, "Aguarde alguns segundos antes de verificar de novo.")
+            self.draughts_last = now
+            try:
+                wins = draughts_check.find_wins(cfg["username"], cfg, self.store.state["consumed_games"], now, self.damas)
+            except draughts_check.DraughtsError as e:
+                err(502, str(e))
+            return self._award("damas", cfg, wins, now)
+        finally:
+            self.draughts_lock.release()
+
+    def _award(self, game, cfg, wins, now):
+        """Cada vitória soma minutos ao saldo. As que não cabem no teto ficam para depois."""
+        s = self.store
+        per = cfg["minutes_per_win"]
+        if not wins:
+            s.log(game, False, "nenhuma vitória nova", now)
+            return {"ok": False, "found": 0, "added": 0, "message": f"Nenhuma vitória nova válida. Cada vitória soma {per} min."}
+        with s.lock:
+            self.settle(now)
+            before = s.state["balance"]
+            room = s.config["max_unlock_minutes"] * 60 - before
+            used = []
+            for w in wins:
+                if room >= per * 60 or (not used and before <= 0):
+                    used.append(w)
+                    room -= per * 60
+            if not used:
+                return {
+                    "ok": False, "found": len(wins), "added": 0,
+                    "message": f"Seu tempo está quase no máximo. A vitória fica guardada: verifique de novo depois de usar um pouco "
+                               f"(vale por {cfg['window_hours']} h).",
+                }
+            s.state["consumed_games"] = (s.state["consumed_games"] + [w["url"] for w in used])[-500:]
+            secs = s.grant(per * len(used), game, f"{len(used)} vitória(s) em {cfg['username']}", now)
+            added = round((s.state["balance"] - before) / 60)
+        msg = f"{len(used)} vitória(s): +{added} min no seu tempo."
+        left = len(wins) - len(used)
+        if left:
+            msg += f" {left} ficou(aram) guardada(s) porque o tempo chegou no máximo."
+        if s.state["paused"]:
+            msg += " O tempo está pausado: clique em Retomar para usar."
+        return {"ok": True, "found": len(wins), "added": added, "remaining": secs, "message": msg}
 
     # ------------------------------------------------------------------ desafio: resumo
     def _finalize_summary(self, kind, title, text, qa, now):
         s = self.store
         s.mark_text_used(title, text, now)
         s.keep_summary(kind, title, text, qa, now)
-        secs = s.grant(s.config["summary"]["unlock_minutes"], "resumo", f"{kind}: {title}", now)
+        secs = self.grant(s.config["summary"]["unlock_minutes"], "resumo", f"{kind}: {title}", now)
         return secs
 
     def summary_start(self, body, now=None):
@@ -281,6 +386,8 @@ class Guard:
         if c["mode"] != "screen":
             err(400, "Esse modo não usa janela de jogo.")
         with s.lock:
+            if s.state["paused"]:
+                err(400, "Você tem tempo guardado: clique em Retomar.")
             starts = [t for t in s.state["play_starts"] if now - t < 86400]
             if len(starts) >= c["play_windows_per_day"]:
                 err(400, f"Você já usou as {c['play_windows_per_day']} janelas de hoje.")
@@ -297,6 +404,13 @@ class Guard:
         if last and updater.parse_version(last) and updater.parse_version(__version__) < updater.parse_version(last):
             s.state["skip_update"] = last
             s.log("update", False, f"O Portão voltou da versão {last} para a {__version__}")
+        # até a 1.2.x o estado era "liberado até tal hora": vira saldo (também ao voltar de um fallback)
+        old = s.state.get("unlocked_until", 0)
+        older = bool(updater.parse_version(last)) and updater.parse_version(last) < (1, 3, 0)
+        if older or old > time.time():
+            s.state["balance"] = max(0, old - time.time())
+            s.state["paused"] = False
+        s.state["unlocked_until"] = 0
         s.state["last_version"] = __version__
         s.save_state()
 
@@ -500,6 +614,19 @@ class Guard:
             err(502, str(e))
         return {"ok": True, "message": f"Conta encontrada: {prof.get('username', user)}. Vitórias válidas nas últimas {cfg['window_hours']} h: {len(wins)}."}
 
+    def admin_test_draughts(self, body, now=None):
+        now = now or time.time()
+        cfg = copy.deepcopy(self.store.config["draughts"])
+        user = str(body.get("username") or cfg["username"]).strip()
+        if not draughts_check.valid_username(user):
+            err(400, "Nome de usuário inválido (2 a 30 letras, números, _ ou -).")
+        try:
+            prof = draughts_check.profile(user, self.damas)
+            wins = draughts_check.find_wins(user, cfg, [], now, self.damas)
+        except draughts_check.DraughtsError as e:
+            err(502, str(e))
+        return {"ok": True, "message": f"Conta encontrada: {prof.get('username', user)}. Vitórias válidas nas últimas {cfg['window_hours']} h: {len(wins)}."}
+
     def admin_test_ai(self):
         cfg = self.store.config["ai"]
         if not self.ai.configured(cfg):
@@ -567,6 +694,9 @@ class Handler(BaseHTTPRequestHandler):
                 err(404, "Não encontrado.")
             user_routes = {
                 "/api/chess/check": lambda: g.chess_check(),
+                "/api/draughts/check": lambda: g.draughts_check(),
+                "/api/pause": lambda: g.pause(),
+                "/api/resume": lambda: g.resume(),
                 "/api/summary/start": lambda: g.summary_start(body),
                 "/api/summary/answer": lambda: g.summary_answer(body),
                 "/api/play/start": lambda: g.play_start(),
@@ -585,11 +715,15 @@ class Handler(BaseHTTPRequestHandler):
                         m = max(1, min(int(body.get("minutes", 0)), 1440))
                     except (TypeError, ValueError):
                         err(400, "Minutos inválidos.")
-                    secs = s.grant(m, "responsável", "liberação manual")
-                    return self._send(200, {"ok": True, "remaining": secs, "message": f"Liberado por {m} min."})
+                    with s.lock:
+                        g.settle()
+                        s.state["paused"] = False
+                        secs = g.grant(m, "responsável", "liberação manual")
+                    return self._send(200, {"ok": True, "remaining": secs, "message": f"Somei {m} min. Tempo disponível: {secs // 60} min."})
                 if path == "/api/admin/lock":
+                    g.settle()
                     s.relock("responsável")
-                    return self._send(200, {"ok": True, "message": "Bloqueado agora."})
+                    return self._send(200, {"ok": True, "message": "Tempo zerado: bloqueado agora."})
                 if path == "/api/admin/history":
                     return self._send(200, {"ok": True, "history": s.state["history"][-200:][::-1]})
                 if path == "/api/admin/summaries":
@@ -605,6 +739,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, g.admin_test_ai())
                 if path == "/api/admin/test_chess":
                     return self._send(200, g.admin_test_chess(body))
+                if path == "/api/admin/test_draughts":
+                    return self._send(200, g.admin_test_draughts(body))
                 if path == "/api/admin/blocklist":
                     return self._send(200, g.blocklist_info())
                 if path == "/api/admin/blocklist_refresh":

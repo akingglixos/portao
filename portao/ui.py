@@ -17,10 +17,12 @@ from tkinter import messagebox, ttk
 
 from . import __version__, theme
 from .client import PORT, ApiClient
+from .draughts_check import VARIANTS
 from .theme import P
 
 KIND_LABELS = {"Livro": "livro", "Filme": "filme", "Série": "série"}
 CHESS_URL = "https://www.chess.com/play/online"
+DAMAS_URL = "https://lidraughts.org/"
 FONTS = {}
 
 
@@ -73,6 +75,7 @@ def apply_style(root):
            selectbackground=[("!focus", c.sel)], selectforeground=[("!focus", c.fg)])
     st.configure("TNotebook", background=c.bg, borderwidth=0)
     st.configure("TNotebook.Tab", padding=(18, 8), background=c.tab_off, foreground=c.fg, lightcolor=c.light, bordercolor=c.edge)
+    st.configure("Admin.TNotebook.Tab", padding=(9, 7))  # o painel tem muitas abas: precisam caber todas
     st.map("TNotebook.Tab", background=[("selected", c.card)], foreground=[("selected", c.blue)], lightcolor=[("selected", c.card)])
     st.configure("TButton", padding=(14, 7), background=c.btn, foreground=c.fg)
     st.map("TButton", background=[("disabled", c.btn_off), ("pressed", c.btn_press), ("active", c.btn_hover)],
@@ -318,13 +321,17 @@ class App:
         outer = ttk.Frame(r, padding=(28, 22, 28, 12))
         outer.place(relx=0, rely=0, relwidth=1, relheight=1)
         self.outer = outer
-        self.head = ttk.Label(outer, text="Portão", font=FONTS["h1"], foreground=P.red)
-        self.head.pack(anchor="w")
+        top = ttk.Frame(outer)
+        top.pack(fill="x")
+        self.head = ttk.Label(top, text="Portão", font=FONTS["h1"], foreground=P.red)
+        self.head.pack(side="left")
+        self.btn_pause = ttk.Button(top, text="Pausar", style="Primary.TButton", command=self.toggle_pause)
         self.sub = ttk.Label(outer, text="", style="Muted.TLabel", wraplength=760, justify="left")
         self.sub.pack(anchor="w", pady=(2, 14))
         self.nb = ttk.Notebook(outer)
         self.nb.pack(fill="both", expand=True)
         self.build_chess_tab()
+        self.build_draughts_tab()
         self.build_summary_tab()
         foot = ttk.Frame(outer)
         foot.pack(fill="x", pady=(10, 0))
@@ -340,19 +347,29 @@ class App:
         setattr(self, "tab_" + tab_text, f)
         return f
 
-    def build_chess_tab(self):
-        f = self.card("chess")
-        self.chess_info = ttk.Label(f, text="", style="Card.TLabel", wraplength=720, justify="left")
-        self.chess_info.pack(anchor="w")
+    def game_tab(self, key, open_text, url, check):
+        """Aba de um jogo: explicação, botões (abrir/jogar e verificar) e o resultado."""
+        f = self.card(key)
+        info = ttk.Label(f, text="", style="Card.TLabel", wraplength=720, justify="left")
+        info.pack(anchor="w")
         row = ttk.Frame(f, style="Card.TFrame")
         row.pack(anchor="w", pady=18)
-        self.btn_open = ttk.Button(row, text="Abrir Chess.com", command=lambda: webbrowser.open(CHESS_URL))
-        self.btn_open.pack(side="left", padx=(0, 10))
-        self.btn_play = ttk.Button(row, text="Ir jogar", command=self.play_start)
-        self.btn_check = ttk.Button(row, text="Verificar minhas vitórias", style="Primary.TButton", command=self.chess_check)
-        self.btn_check.pack(side="left")
-        self.chess_res = ttk.Label(f, text="", style="Card.TLabel", wraplength=720, justify="left")
-        self.chess_res.pack(anchor="w")
+        btn_open = ttk.Button(row, text=open_text, command=lambda: webbrowser.open(url))
+        btn_open.pack(side="left", padx=(0, 10))
+        btn_play = ttk.Button(row, text="Ir jogar", command=lambda: self.play_start(key))
+        btn_check = ttk.Button(row, text="Verificar minhas vitórias", style="Primary.TButton", command=check)
+        btn_check.pack(side="left")
+        res = ttk.Label(f, text="", style="Card.TLabel", wraplength=720, justify="left")
+        res.pack(anchor="w")
+        return info, btn_open, btn_play, btn_check, res
+
+    def build_chess_tab(self):
+        self.chess_info, self.btn_open, self.btn_play, self.btn_check, self.chess_res = self.game_tab(
+            "chess", "Abrir Chess.com", CHESS_URL, self.chess_check)
+
+    def build_draughts_tab(self):
+        self.draughts_info, self.btn_open_d, self.btn_play_d, self.btn_check_d, self.draughts_res = self.game_tab(
+            "draughts", "Abrir Lidraughts", DAMAS_URL, self.draughts_check)
 
     def build_summary_tab(self):
         f = self.card("summary")
@@ -401,6 +418,7 @@ class App:
         self.mini_lbl.pack(side="left", padx=(0, 14))
         self.mini_btn = ttk.Button(f, text="Abrir", command=self.mini_open)
         self.mini_btn.pack(side="left")
+        self.mini_pause = ttk.Button(f, text="Pausar", command=self.toggle_pause)
         self.mini = m
         self.mini_visible = False
 
@@ -412,44 +430,64 @@ class App:
         up = st.get("update") or {}
         self.upd_lbl.configure(text=f"Atualização {up['version']} disponível (instala o responsável)" if up.get("available") else "")
         c, s = st["chess"], st["summary"]
+        d = st.get("draughts") or {}
         self.chess_info.configure(
             text=(
-                f"Para liberar o computador, ganhe {c['min_wins']} partida(s) no Chess.com com a conta \"{c['username'] or '(não configurada)'}\" "
-                f"nas últimas {c['window_hours']} horas.\nVale partida {'valendo ranking, ' if c['rated_only'] else ''}"
-                f"com pelo menos {c['min_moves']} lances. Vitória por abandono do rival não conta. Cada vitória só vale uma vez.\n"
-                f"Libera por {c['unlock_minutes']} minutos."
+                f"Cada vitória no Chess.com com a conta \"{c['username'] or '(não configurada)'}\" soma "
+                f"{c.get('minutes_per_win', 0)} minutos de uso.\n"
+                f"Vale partida {'valendo ranking, ' if c['rated_only'] else ''}com pelo menos {c['min_moves']} lances, "
+                f"das últimas {c['window_hours']} horas. Vitória por abandono do rival não conta. Cada vitória só vale uma vez."
             )
         )
+        if d.get("enabled"):
+            names = ", ".join(VARIANTS[v] for v in d["variants"] if v in VARIANTS) or "(nenhuma escolhida)"
+            against = []
+            if d["rated_only"]:
+                against.append("contra pessoas, só valendo ranking")
+            against.append(f"contra o computador, do nível {d['min_computer_level']} para cima" if d["allow_computer"]
+                           else "contra o computador não vale")
+            self.draughts_info.configure(
+                text=(
+                    f"Cada vitória no Lidraughts com a conta \"{d['username'] or '(não configurada)'}\" soma "
+                    f"{d['minutes_per_win']} minutos de uso.\n"
+                    f"Vale: {names}. Pelo menos {d['min_moves']} lances, das últimas {d['window_hours']} horas; "
+                    f"{'; '.join(against)}. Vitória porque o rival saiu não conta. Cada vitória só vale uma vez."
+                )
+            )
         self.sum_hint.configure(
             text=(
                 f"Conte com as suas palavras o que acontece: personagens, principais acontecimentos, o final e o que você achou "
                 f"(mínimo {s['min_words']} palavras). Depois de enviar, a IA pode fazer perguntas sobre detalhes. "
-                f"Libera por {s['unlock_minutes']} minutos."
+                f"Soma {s['unlock_minutes']} minutos."
                 + (" Não é possível colar texto." if s["block_paste"] else "")
             )
         )
         self.count_words()
         screen = mode == "screen"
-        if screen:
-            self.btn_open.pack_forget()
-            if not self.btn_play.winfo_ismapped():
-                self.btn_play.pack(side="left", padx=(0, 10), before=self.btn_check)
-            left = st["play_windows_left"]
-            self.btn_play.configure(
-                text=f"Ir jogar ({left} janela(s) hoje)",
-                state="normal" if (left > 0 and not playing and locked) else "disabled",
-            )
-        else:
-            self.btn_play.pack_forget()
-            if not self.btn_open.winfo_ismapped():
-                self.btn_open.pack(side="left", padx=(0, 10), before=self.btn_check)
+        for btn_open, btn_play, btn_check in ((self.btn_open, self.btn_play, self.btn_check),
+                                              (self.btn_open_d, self.btn_play_d, self.btn_check_d)):
+            if screen:
+                btn_open.pack_forget()
+                if not btn_play.winfo_ismapped():
+                    btn_play.pack(side="left", padx=(0, 10), before=btn_check)
+                left = st["play_windows_left"]
+                btn_play.configure(
+                    text=f"Ir jogar ({left} janela(s) hoje)",
+                    state="normal" if (left > 0 and not playing and locked and not st.get("paused")) else "disabled",
+                )
+            else:
+                btn_play.pack_forget()
+                if not btn_open.winfo_ismapped():
+                    btn_open.pack(side="left", padx=(0, 10), before=btn_check)
         if locked and self.was_locked is False:  # o bloqueio voltou: some a mensagem de "liberado" antiga
             self.chess_res.configure(text="")
+            self.draughts_res.configure(text="")
             self.sum_res.configure(text="")
         self.was_locked = locked
         hits = st["blocked_hits"]
         if self.last_hits is not None and hits > self.last_hits and locked:
-            self.notice = f"Bloqueado: {st['last_blocked']}. Complete um desafio para usar."
+            hint = "O tempo está pausado: clique em Retomar." if st.get("paused") else "Complete um desafio para usar."
+            self.notice = f"Bloqueado: {st['last_blocked']}. {hint}"
             if not screen:
                 self.pop_up()
         self.last_hits = hits
@@ -477,48 +515,109 @@ class App:
         want = []
         if self.st["chess"]["enabled"]:
             want.append("chess")
+        if (self.st.get("draughts") or {}).get("enabled"):
+            want.append("draughts")
         if self.st["summary"]["enabled"]:
             want.append("summary")
         if tuple(want) == self.shown_tabs:
             return
         for t in self.nb.tabs():
             self.nb.forget(t)
-        names = {"chess": "  ♞  Xadrez  ", "summary": "  Resumo de livro ou filme  "}
+        names = {"chess": "  ♞  Xadrez  ", "draughts": "  ⛀  Damas  ", "summary": "  Resumo de livro ou filme  "}
         for w in want:
-            self.nb.add(self.tab_chess if w == "chess" else self.tab_summary, text=names[w])
+            self.nb.add(getattr(self, "tab_" + w), text=names[w])
         self.shown_tabs = tuple(want)
+
+    def time_left(self):
+        """Saldo mostrado na tela: entre duas consultas ao serviço só diminui se o tempo estiver contando."""
+        st = self.st
+        el = time.monotonic() - self.st_at if st.get("counting", not st["locked"]) else 0
+        return max(0, st["remaining"] - el)
 
     def render_header(self):
         st = self.st
         if not st:
             return
-        el = time.monotonic() - self.st_at
-        if not st["locked"]:
-            left = st["remaining"] - el
+        if st.get("paused"):
+            left = st["remaining"]
+            self.head.configure(text=f"Pausado  {fmt(left)}", foreground=P.blue)
+            self.sub.configure(text=self.notice or "Seu tempo está guardado. Os bloqueios ficam ligados até você clicar em Retomar.")
+            self.mini_lbl.configure(text=f"Pausado: {fmt(left)}", foreground=P.blue)
+            self.mini_btn.configure(text="Abrir")
+            self.show_pause("Retomar")
+        elif not st["locked"]:
+            left = self.time_left()
             self.head.configure(text=f"Liberado  {fmt(left)}", foreground=P.green)
-            self.sub.configure(text="Quando o tempo acabar, o bloqueio volta. Você pode fazer outro desafio antes para acumular mais tempo.")
+            self.sub.configure(text="O tempo só é gasto enquanto o computador está em uso. Vai parar de usar? Clique em Pausar. "
+                                    "Outros desafios somam mais tempo.")
             self.mini_lbl.configure(text=f"Liberado: {fmt(left)}", foreground=P.green)
             self.mini_btn.configure(text="Abrir")
+            self.show_pause("Pausar")
         elif st["playing"]:
-            left = st["play_remaining"] - el
+            left = st["play_remaining"] - (time.monotonic() - self.st_at)
             self.head.configure(text=f"Hora de jogar  {fmt(left)}", foreground=P.blue)
-            self.sub.configure(text="Jogue no Chess.com. Quando terminar, volte aqui e clique em \"Verificar minhas vitórias\".")
+            self.sub.configure(text="Jogue a sua partida. Quando terminar, volte aqui e clique em \"Verificar minhas vitórias\".")
             self.mini_lbl.configure(text=f"Jogar: faltam {fmt(left)}", foreground=P.blue)
             self.mini_btn.configure(text="Verificar")
+            self.show_pause(None)
         else:
             self.head.configure(text="Computador bloqueado", foreground=P.red)
-            self.sub.configure(text=self.notice or "Escolha um desafio abaixo para liberar o uso.")
+            self.sub.configure(text=self.notice or "Escolha um desafio abaixo para ganhar tempo.")
+            self.show_pause(None)
+
+    def show_pause(self, text):
+        """Mostra o botão com o texto 'Pausar' ou 'Retomar' (None = esconde)."""
+        for btn, pack in ((self.btn_pause, {"side": "right"}), (self.mini_pause, {"side": "left", "padx": (8, 0)})):
+            if text is None:
+                btn.pack_forget()
+            else:
+                btn.configure(text=text)
+                if not btn.winfo_manager():
+                    btn.pack(**pack)
+
+    def toggle_pause(self):
+        if "pause" in self.busy:
+            return
+        paused = bool(self.st.get("paused"))
+        if not paused:
+            parent = self.root if self.root.winfo_viewable() else self.mini
+            self.modal += 1
+            try:
+                ok = messagebox.askyesno(
+                    "Pausar o tempo",
+                    "Pausar guarda o seu tempo e liga o bloqueio: programas bloqueados serão fechados.\n\n"
+                    "Já salvou o que estava fazendo? Pausar agora?",
+                    parent=parent,
+                )
+            finally:
+                self.modal -= 1
+            if not ok:
+                return
+        self.busy.add("pause")
+
+        def done(r):
+            self.busy.discard("pause")
+            if not r.get("ok"):
+                messagebox.showerror("Portão", r.get("message", "Não deu certo."), parent=self.root)
+            self.bg(lambda: self.api.status(ui=True), self.on_status_once)
+
+        self.bg(lambda: self.api.call("/api/resume" if paused else "/api/pause", {}), done)
+
+    def on_status_once(self, st):
+        """Atualiza a tela na hora sem criar um segundo ciclo de consultas."""
+        if not st.get("offline"):
+            self.st, self.st_at = st, time.monotonic()
+            self.apply()
 
     def every_second(self):
         try:
             st = self.st
             if st:
-                el = time.monotonic() - self.st_at
-                if not st["locked"] and st["remaining"] - el <= 0:
+                if not st["locked"] and self.time_left() <= 0:
                     st["locked"] = True
                     self.apply()
                     self.poll_soon()
-                elif st["playing"] and st["play_remaining"] - el <= 0:
+                elif st["playing"] and st["play_remaining"] - (time.monotonic() - self.st_at) <= 0:
                     st["playing"] = False
                     self.apply()
                     self.poll_soon()
@@ -577,8 +676,8 @@ class App:
     def mini_open(self):
         self.manual_open = True
         self.pop_up()
-        if self.st.get("playing"):
-            self.nb.select(self.tab_chess)
+        if self.st.get("playing") and self.shown_tabs:
+            self.nb.select(getattr(self, "tab_" + self.shown_tabs[0]))
 
     def on_close(self):
         if self.full:
@@ -596,26 +695,34 @@ class App:
         if text:
             btn.configure(text=text)
 
-    def chess_check(self):
-        if "chess" in self.busy:
+    def game_check(self, key, path, site, button, result):
+        if key in self.busy:
             return
-        self.set_busy("chess", self.btn_check, True)
-        self.chess_res.configure(text="Verificando suas partidas no Chess.com...", foreground=P.muted)
+        self.set_busy(key, button, True)
+        result.configure(text=f"Verificando suas partidas no {site}...", foreground=P.muted)
 
         def done(r):
-            self.set_busy("chess", self.btn_check, False)
-            self.chess_res.configure(text=r.get("message", ""), foreground=P.green if r.get("ok") else P.red)
+            self.set_busy(key, button, False)
+            result.configure(text=r.get("message", ""), foreground=P.green if r.get("ok") else P.red)
             if r.get("ok"):
                 self.poll_soon()
 
-        self.bg(lambda: self.api.call("/api/chess/check", {}), done)
+        self.bg(lambda: self.api.call(path, {}), done)
 
-    def play_start(self):
+    def chess_check(self):
+        self.game_check("chess", "/api/chess/check", "Chess.com", self.btn_check, self.chess_res)
+
+    def draughts_check(self):
+        self.game_check("draughts", "/api/draughts/check", "Lidraughts", self.btn_check_d, self.draughts_res)
+
+    def play_start(self, key="chess"):
+        url, result = (DAMAS_URL, self.draughts_res) if key == "draughts" else (CHESS_URL, self.chess_res)
+
         def done(r):
-            self.chess_res.configure(text=r.get("message", ""), foreground=P.blue if r.get("ok") else P.red)
+            result.configure(text=r.get("message", ""), foreground=P.blue if r.get("ok") else P.red)
             if r.get("ok"):
                 self.poll_soon()
-                self.root.after(900, lambda: webbrowser.open(CHESS_URL))
+                self.root.after(900, lambda: webbrowser.open(url))
 
         self.bg(lambda: self.api.call("/api/play/start", {}), done)
 
@@ -776,7 +883,7 @@ class AdminWindow:
         t = self.top
         t.title("Portão - Responsável")
         t.configure(bg=P.bg)
-        t.geometry("820x680")
+        t.geometry("860x680")
         t.attributes("-topmost", True)
         t.protocol("WM_DELETE_WINDOW", self.close)
         f = ttk.Frame(t, padding=16)
@@ -787,11 +894,12 @@ class AdminWindow:
         self.status.pack(side="left")
         ttk.Button(bar, text="Fechar", command=self.close).pack(side="right")
         ttk.Button(bar, text="Salvar", style="Primary.TButton", command=self.save).pack(side="right", padx=8)
-        self.nb = ttk.Notebook(f)
+        self.nb = ttk.Notebook(f, style="Admin.TNotebook")
         self.nb.pack(fill="both", expand=True)
         self.v = {}
         self.build_general(cfg)
         self.build_chess(cfg)
+        self.build_draughts(cfg)
         self.build_summary(cfg)
         self.build_ai(cfg)
         self.build_blocks(cfg)
@@ -845,18 +953,18 @@ class AdminWindow:
         self.var("mode", c["mode"])
         ttk.Radiobutton(f, text="Bloquear programas e sites da lista (recomendado)", variable=self.v["mode"], value="programs").grid(row=1, column=0, columnspan=3, sticky="w", pady=2)
         ttk.Radiobutton(f, text="Tela cheia: nada funciona até liberar (o login do Windows volta se fecharem o Portão)", variable=self.v["mode"], value="screen").grid(row=2, column=0, columnspan=3, sticky="w", pady=2)
-        self.field(f, 3, "Tempo máximo acumulado (min)", "max_unlock_minutes", c["max_unlock_minutes"], hint="vários desafios somam, até esse teto")
-        self.field(f, 4, "Janela para jogar xadrez (min)", "play_window_minutes", c["play_window_minutes"], hint="só no modo tela cheia")
+        self.field(f, 3, "Máximo de tempo guardado (min)", "max_unlock_minutes", c["max_unlock_minutes"], hint="vitórias e resumos somam, até esse teto")
+        self.field(f, 4, "Janela para jogar (min)", "play_window_minutes", c["play_window_minutes"], hint="só no modo tela cheia")
         self.field(f, 5, "Janelas de jogo por dia", "play_windows_per_day", c["play_windows_per_day"], hint="só no modo tela cheia")
         ttk.Separator(f).grid(row=6, column=0, columnspan=3, sticky="we", pady=14)
         ttk.Label(f, text="Agora", font=FONTS["bold"]).grid(row=7, column=0, sticky="w")
         row = ttk.Frame(f)
         row.grid(row=8, column=0, columnspan=3, sticky="w", pady=6)
         self.grant_min = tk.StringVar(value="30")
-        ttk.Button(row, text="Liberar por", command=self.grant).pack(side="left")
+        ttk.Button(row, text="Dar mais", command=self.grant).pack(side="left")
         ttk.Entry(row, textvariable=self.grant_min, width=6).pack(side="left", padx=6)
         ttk.Label(row, text="min").pack(side="left", padx=(0, 18))
-        ttk.Button(row, text="Bloquear agora", command=lambda: self.call("/api/admin/lock", cb=lambda r: self.app.poll_soon())).pack(side="left", padx=(0, 18))
+        ttk.Button(row, text="Zerar tempo e bloquear", command=lambda: self.call("/api/admin/lock", cb=lambda r: self.app.poll_soon())).pack(side="left", padx=(0, 18))
         ttk.Button(row, text="Trocar senha...", command=self.change_password).pack(side="left")
 
     def build_chess(self, c):
@@ -865,9 +973,8 @@ class AdminWindow:
         self.check(f, 0, "Ativar desafio de xadrez", "chess.enabled", k["enabled"])
         e = self.field(f, 1, "Usuário no Chess.com", "chess.username", k["username"], width=24)
         ttk.Button(f, text="Testar conta", command=self.test_chess).grid(row=1, column=2, sticky="w", padx=10)
-        self.field(f, 2, "Vitórias necessárias", "chess.min_wins", k["min_wins"])
+        self.field(f, 2, "Cada vitória soma (min)", "chess.minutes_per_win", k["minutes_per_win"])
         self.field(f, 3, "Contar vitórias das últimas (h)", "chess.window_hours", k["window_hours"])
-        self.field(f, 4, "Libera por (min)", "chess.unlock_minutes", k["unlock_minutes"])
         self.field(f, 5, "Mínimo de lances na partida", "chess.min_moves", k["min_moves"], hint="evita vitórias de 3 lances")
         self.check(f, 6, "Só partidas valendo ranking (rated)", "chess.rated_only", k["rated_only"])
         ttk.Label(f, text="Ritmos que valem:").grid(row=7, column=0, sticky="w", pady=(10, 2))
@@ -876,12 +983,32 @@ class AdminWindow:
         for i, (tc, lab) in enumerate((("bullet", "Bullet"), ("blitz", "Blitz"), ("rapid", "Rápida"), ("daily", "Diária"))):
             ttk.Checkbutton(r, text=lab, variable=self.var("tc." + tc, tc in k["time_classes"], "bool")).grid(row=0, column=i, padx=(0, 14))
 
+    def build_draughts(self, c):
+        k = c["draughts"]
+        f = self.tab("Damas")
+        self.check(f, 0, "Ativar desafio de damas (lidraughts.org)", "draughts.enabled", k["enabled"])
+        self.field(f, 1, "Usuário no Lidraughts", "draughts.username", k["username"], width=24)
+        ttk.Button(f, text="Testar conta", command=self.test_draughts).grid(row=1, column=2, sticky="w", padx=10)
+        self.field(f, 2, "Cada vitória soma (min)", "draughts.minutes_per_win", k["minutes_per_win"])
+        self.field(f, 3, "Contar vitórias das últimas (h)", "draughts.window_hours", k["window_hours"])
+        self.field(f, 4, "Mínimo de lances na partida", "draughts.min_moves", k["min_moves"])
+        self.check(f, 5, "Contra pessoas, só partidas valendo ranking (rated)", "draughts.rated_only", k["rated_only"])
+        self.check(f, 6, "Vitória contra o computador também vale", "draughts.allow_computer", k["allow_computer"])
+        self.field(f, 7, "Nível mínimo do computador (1 a 8)", "draughts.min_computer_level", k["min_computer_level"])
+        ttk.Label(f, text="Tipos de damas que valem:").grid(row=8, column=0, sticky="w", pady=(10, 2))
+        r = ttk.Frame(f)
+        r.grid(row=9, column=0, columnspan=3, sticky="w")
+        for i, (key, lab) in enumerate(VARIANTS.items()):
+            ttk.Checkbutton(r, text=lab, variable=self.var("dv." + key, key in k["variants"], "bool")).grid(row=i // 2, column=i % 2, sticky="w", padx=(0, 14))
+        ttk.Label(f, text="No site, o computador não joga a brasileira nem a russa: essas só contra pessoas.",
+                  style="Muted.TLabel").grid(row=10, column=0, columnspan=3, sticky="w", pady=(8, 0))
+
     def build_summary(self, c):
         k = c["summary"]
         f = self.tab("Resumo")
         self.check(f, 0, "Ativar desafio de resumo (livro, filme ou série)", "summary.enabled", k["enabled"])
         self.field(f, 1, "Mínimo de palavras", "summary.min_words", k["min_words"])
-        self.field(f, 2, "Libera por (min)", "summary.unlock_minutes", k["unlock_minutes"])
+        self.field(f, 2, "Cada resumo aprovado soma (min)", "summary.unlock_minutes", k["unlock_minutes"])
         self.field(f, 3, "Não repetir a mesma obra por (dias)", "summary.avoid_repeat_days", k["avoid_repeat_days"], hint="0 = pode repetir")
         self.field(f, 4, "Idade de quem escreve (anos)", "summary.age", k["age"], hint="a IA avalia pensando nessa idade (10 = criança de 10 anos)")
         self.check(f, 5, "A IA faz 2 perguntas de acompanhamento antes de aprovar (muito mais difícil enganar)", "summary.followup", k["followup"])
@@ -942,7 +1069,7 @@ class AdminWindow:
         self.load_history()
 
     def build_summaries(self):
-        f = self.tab("Resumos aprovados")
+        f = self.tab("Aprovados")
         f.columnconfigure(1, weight=1)
         f.rowconfigure(0, weight=1)
         self.sum_list = themed_listbox(f, width=34, exportselection=False)
@@ -1105,10 +1232,16 @@ class AdminWindow:
             "blocked_processes": self.procs.get("1.0", "end").splitlines(),
             "blocked_domains": self.doms.get("1.0", "end").splitlines(),
             "chess": {
-                "enabled": g("chess.enabled"), "username": g("chess.username"), "min_wins": g("chess.min_wins"),
-                "window_hours": g("chess.window_hours"), "unlock_minutes": g("chess.unlock_minutes"),
+                "enabled": g("chess.enabled"), "username": g("chess.username"), "minutes_per_win": g("chess.minutes_per_win"),
+                "window_hours": g("chess.window_hours"),
                 "min_moves": g("chess.min_moves"), "rated_only": g("chess.rated_only"),
                 "time_classes": [tc for tc in ("bullet", "blitz", "rapid", "daily") if g("tc." + tc)],
+            },
+            "draughts": {
+                **{key: g("draughts." + key) for key in (
+                    "enabled", "username", "minutes_per_win", "window_hours", "min_moves", "rated_only",
+                    "allow_computer", "min_computer_level")},
+                "variants": [v for v in VARIANTS if g("dv." + v)],
             },
             "summary": {
                 "enabled": g("summary.enabled"), "min_words": g("summary.min_words"), "unlock_minutes": g("summary.unlock_minutes"),
@@ -1143,6 +1276,9 @@ class AdminWindow:
 
     def test_chess(self):
         self.call("/api/admin/test_chess", {"username": self.v["chess.username"].get()}, busy="Consultando o Chess.com...")
+
+    def test_draughts(self):
+        self.call("/api/admin/test_draughts", {"username": self.v["draughts.username"].get()}, busy="Consultando o Lidraughts...")
 
     def test_ai(self):
         self.call("/api/admin/test_ai", busy="Testando a IA...")

@@ -9,16 +9,19 @@ import copy
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import secrets
 import threading
 import time
 
+from . import draughts_check
+
 DEFAULT_CONFIG = {
     "password": None,
     "mode": "programs",  # "programs": bloqueia programas/sites | "screen": tela cheia
-    "max_unlock_minutes": 240,  # teto de tempo liberado acumulado
+    "max_unlock_minutes": 240,  # teto do saldo de tempo guardado
     "play_window_minutes": 45,  # modo "screen": tempo para jogar sem a tela cheia
     "play_windows_per_day": 3,  # modo "screen": quantas janelas de jogo por 24 h
     "blocked_processes": [],
@@ -26,12 +29,22 @@ DEFAULT_CONFIG = {
     "chess": {
         "enabled": True,
         "username": "",
-        "min_wins": 3,
         "window_hours": 24,
         "time_classes": ["bullet", "blitz", "rapid", "daily"],
         "rated_only": True,
         "min_moves": 10,
-        "unlock_minutes": 120,
+        "minutes_per_win": 30,  # cada vitória válida soma isso ao saldo
+    },
+    "draughts": {
+        "enabled": False,
+        "username": "",
+        "minutes_per_win": 20,
+        "window_hours": 24,
+        "variants": ["brazilian", "standard"],
+        "rated_only": True,  # vale para partidas contra pessoas (contra o computador nunca há ranking)
+        "allow_computer": True,
+        "min_computer_level": 3,  # 1 a 8
+        "min_moves": 15,
     },
     "summary": {
         "enabled": True,
@@ -59,7 +72,9 @@ DEFAULT_CONFIG = {
 }
 
 DEFAULT_STATE = {
-    "unlocked_until": 0,
+    "balance": 0,  # segundos de uso guardados; só diminuem enquanto o computador está em uso
+    "paused": False,
+    "unlocked_until": 0,  # modelo antigo (até a 1.2.x): só é lido para converter em saldo
     "challenge_until": 0,
     "consumed_games": [],
     "used_texts": [],
@@ -142,6 +157,8 @@ def _clean(patch, default, path=""):
                 items = [str(x).strip() for x in v if str(x).strip()]
                 if p == "chess.time_classes":
                     items = [x for x in items if x in TIME_CLASSES]
+                if p == "draughts.variants":
+                    items = [x for x in items if x in draughts_check.VARIANTS]
                 out[key] = items[:200]
         elif isinstance(dv, str):
             s = str(v).strip()[:300]
@@ -156,7 +173,15 @@ class Store:
         self.dir = directory or data_dir()
         os.makedirs(self.dir, exist_ok=True)
         self.lock = threading.RLock()
-        self.config = deep_merge(DEFAULT_CONFIG, self._read("config.json"))
+        raw = self._read("config.json")
+        self.config = deep_merge(DEFAULT_CONFIG, raw)
+        chess = raw.get("chess") if isinstance(raw.get("chess"), dict) else {}
+        if "unlock_minutes" in chess and "minutes_per_win" not in chess:  # da 1.2.x: "3 vitórias = 120 min" vira "40 por vitória"
+            try:
+                per = round(int(chess["unlock_minutes"]) / max(1, int(chess.get("min_wins", 1))))
+                self.config["chess"]["minutes_per_win"] = max(1, per)
+            except (TypeError, ValueError):
+                pass
         self.state = deep_merge(DEFAULT_STATE, self._read("state.json"))
 
     # ---------- disco ----------
@@ -175,6 +200,8 @@ class Store:
         tmp = self._path(name + ".tmp")
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=1)
+            f.flush()
+            os.fsync(f.fileno())  # queda de energia não pode deixar o arquivo vazio
         os.replace(tmp, self._path(name))
 
     def save_config(self):
@@ -196,10 +223,15 @@ class Store:
             # as listas vêm inteiras da tela, então substituem (não somam)
             merged = deep_merge(self.config, cleaned)
             c, s = merged["chess"], merged["summary"]
-            c["min_wins"] = max(1, c["min_wins"])
-            c["window_hours"] = max(1, c["window_hours"])
-            c["unlock_minutes"] = max(1, c["unlock_minutes"])
-            c["min_moves"] = max(0, c["min_moves"])
+            d = merged["draughts"]
+            for game in (c, d):
+                game["window_hours"] = max(1, game["window_hours"])
+                game["minutes_per_win"] = max(1, game["minutes_per_win"])
+                game["min_moves"] = max(0, game["min_moves"])
+            d["min_computer_level"] = max(1, min(d["min_computer_level"], 8))
+            if d["username"] and not draughts_check.valid_username(d["username"]):
+                warnings.append(f"Usuário do Lidraughts inválido, mantive o anterior: {d['username']}")
+                d["username"] = self.config["draughts"]["username"]
             s["unlock_minutes"] = max(1, s["unlock_minutes"])
             s["min_words"] = max(10, s["min_words"])
             s["age"] = max(5, min(s["age"], 99))
@@ -257,16 +289,20 @@ class Store:
     def check_password(self, pw):
         return verify_password(pw, self.config.get("password"))
 
-    # ---------- bloqueio ----------
-    def locked(self, now=None):
-        return (now or time.time()) >= self.state["unlocked_until"]
+    # ---------- bloqueio e saldo de tempo ----------
+    def locked(self):
+        return bool(self.state["paused"]) or self.state["balance"] <= 0
 
     def playing(self, now=None):
         """Janela de jogo aberta (só no modo tela cheia): a tela some, mas o PC ainda não está liberado."""
         return (now or time.time()) < self.state["challenge_until"]
 
-    def remaining(self, now=None):
-        return max(0, int(self.state["unlocked_until"] - (now or time.time())))
+    def remaining(self):
+        return max(0, int(math.ceil(self.state["balance"])))
+
+    def consume(self, seconds):
+        with self.lock:
+            self.state["balance"] = max(0, self.state["balance"] - max(0, seconds))
 
     def log(self, kind, ok, detail="", now=None):
         with self.lock:
@@ -276,19 +312,25 @@ class Store:
             self.save_state()
 
     def grant(self, minutes, who, detail="", now=None):
-        """Libera o PC por 'minutes' (somando ao que já resta, até o teto). Devolve segundos restantes."""
+        """Soma 'minutes' ao saldo (até o teto). Devolve os segundos de saldo."""
         with self.lock:
-            now = now or time.time()
-            cap = now + self.config["max_unlock_minutes"] * 60
-            until = min(max(self.state["unlocked_until"], now) + minutes * 60, cap)
-            self.state["unlocked_until"] = until
+            cap = self.config["max_unlock_minutes"] * 60
+            self.state["balance"] = max(self.state["balance"], min(self.state["balance"] + minutes * 60, cap))
             self.state["challenge_until"] = 0
             self.log("unlock", True, f"{who}: {detail} (+{minutes} min)", now)
-            return int(until - now)
+            return self.remaining()
+
+    def set_paused(self, on, now=None):
+        with self.lock:
+            self.state["paused"] = bool(on)
+            self.state["challenge_until"] = 0
+            self.log("pausa", True, ("pausado" if on else "retomado") + f" com {self.remaining() // 60} min de saldo", now)
 
     def relock(self, who, now=None):
+        """Zera o saldo e bloqueia."""
         with self.lock:
-            self.state["unlocked_until"] = 0
+            self.state["balance"] = 0
+            self.state["paused"] = False
             self.state["challenge_until"] = 0
             self.log("lock", True, who, now)
 

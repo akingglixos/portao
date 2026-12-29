@@ -8,6 +8,7 @@ import io
 import os
 import re
 import signal
+import struct
 import subprocess
 
 IS_WIN = os.name == "nt"
@@ -25,7 +26,7 @@ PROTECTED = {
 }
 
 # Sites que o próprio Portão usa (xadrez, atualização, lista do GitHub, IA): bloqueá-los quebraria o programa.
-PROTECTED_DOMAINS = ("chess.com", "github.com", "githubusercontent.com", "anthropic.com")
+PROTECTED_DOMAINS = ("chess.com", "lidraughts.org", "github.com", "githubusercontent.com", "anthropic.com")
 
 BEGIN = "# >>> PORTAO INICIO (gerenciado automaticamente, nao edite) >>>"
 END = "# <<< PORTAO FIM <<<"
@@ -192,4 +193,54 @@ def disconnect_active_session():
         fn.restype = wintypes.BOOL
         return bool(fn(None, sid, False))
     except OSError:
+        return False
+
+
+# ---------- o computador está sendo usado? ----------
+def away_from_info(session_id, user, info):
+    """Decide a partir do que o Windows respondeu sobre a sessão da tela.
+
+    'user' e 'info' são os bytes de WTSUserName e WTSSessionInfoEx (ou None se a consulta falhou).
+    Só devolve True com certeza: tela de login (ninguém entrou) ou sessão bloqueada (Win+L).
+    Na dúvida devolve False, e o tempo continua contando.
+    """
+    if session_id == 0xFFFFFFFF:
+        return False
+    if user is not None and not user.decode("utf-16-le", "ignore").strip("\0"):
+        return True
+    if info is None or len(info) < 20:
+        return False
+    # WTSINFOEXW: Level (4 bytes), 4 de alinhamento, depois SessionId, SessionState, SessionFlags
+    level = struct.unpack_from("<I", info, 0)[0]
+    sid, _state, flags = struct.unpack_from("<III", info, 8)
+    return level == 1 and sid == session_id and flags == 0  # 0 = bloqueada, 1 = desbloqueada
+
+
+def session_away():
+    if not IS_WIN:
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32")
+        wts = ctypes.WinDLL("wtsapi32")
+        kernel.WTSGetActiveConsoleSessionId.restype = wintypes.DWORD
+        query = wts.WTSQuerySessionInformationW
+        query.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.DWORD)]
+        query.restype = wintypes.BOOL
+        wts.WTSFreeMemory.argtypes = [ctypes.c_void_p]
+        sid = kernel.WTSGetActiveConsoleSessionId()
+
+        def ask(info_class):
+            buf, size = ctypes.c_void_p(), wintypes.DWORD()
+            if not query(None, sid, info_class, ctypes.byref(buf), ctypes.byref(size)):
+                return None
+            try:
+                return ctypes.string_at(buf, size.value)
+            finally:
+                wts.WTSFreeMemory(buf)
+
+        return away_from_info(sid, ask(5), ask(25))  # 5 = WTSUserName, 25 = WTSSessionInfoEx
+    except Exception:
         return False
