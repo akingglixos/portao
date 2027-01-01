@@ -72,7 +72,7 @@ class Pairing(Base):
         expected = hashlib.pbkdf2_hmac("sha256", b"senha-do-site-boa", bytes.fromhex(body["salt"]), body["iterations"]).hex()
         self.assertEqual(body["verifier"], expected)
         self.assertGreaterEqual(body["iterations"], 600_000)
-        self.assertEqual(Store(self.d).config["remote"], {"enabled": True, "url": URL, "token": TOKEN, "send_summaries": False})
+        self.assertEqual(Store(self.d).config["remote"], {"enabled": True, "url": URL, "token": TOKEN, "send_summaries": True})
         public = self.guard.public_config()
         self.assertEqual(public["remote"]["token"], "")
 
@@ -119,6 +119,9 @@ class Sync(Base):
 
     def test_nothing_secret_is_sent(self):
         self.store.keep_summary("livro", "Título", "texto do resumo", [("pergunta", "resposta")])
+        self.link.sync()
+        self.assertIn("texto do resumo", json.dumps(self.sent()), "os resumos vão por padrão")
+        self.link.set_send_summaries(False)
         self.link.sync()
         raw = json.dumps(self.sent())
         for secret in ("sk-segredo-da-ia", TOKEN, self.store.config["password"]["hash"], "dono/portao", "texto do resumo"):

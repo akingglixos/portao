@@ -243,6 +243,7 @@ class GuardApi(unittest.TestCase):
             "summary": {"min_words": 10, "unlock_minutes": 30},
             "blocked_domains": ["youtube.com"], "blocked_processes": ["discord"],
             "ai": {"api_key": "x"},
+            "daily_reset": {"enabled": False},  # a virada do dia tem testes próprios (test_daily.py), com horários fixos
         })
         cls.games = []
         cls.ai, cls.ops = FakeAI(), FakeOps()
@@ -411,7 +412,7 @@ class GuardApi(unittest.TestCase):
         self.assertEqual(self.ops.hosts, [])
 
     def test_clock_rollback_keeps_balance_and_closes_play_window(self):
-        self.store.grant(120, "t")
+        self.store.grant(120, "t", now=NOW)
         self.guard.tick(now=NOW + 3600)
         self.store.state["challenge_until"] = NOW + 3700
         self.guard.tick(now=NOW + 60)  # relógio voltou 1 h

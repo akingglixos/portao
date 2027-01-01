@@ -44,6 +44,11 @@ def fmt(sec):
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
 
 
+LOG_NAMES = {"unlock": "Tempo", "lock": "Bloqueio", "pausa": "Pausa", "resumo": "Resumo", "config": "Opções", "update": "Atualização",
+             "lista": "Lista", "jogo": "Jogo", "xadrez": "Xadrez", "damas": "Damas", "acesso": "Painel", "bloqueio": "Programa",
+             "sistema": "PC"}
+
+
 def fmt_ts(ts):
     return time.strftime("%d/%m %H:%M", time.localtime(ts))
 
@@ -433,6 +438,11 @@ class App:
         d = st.get("draughts") or {}
         daily = st.get("max_played_minutes_per_day", 0)
 
+        hour = st.get("resets_at")
+
+        def span(k):
+            return f"de hoje (a partir das {hour}h)" if hour is not None else f"das últimas {k['window_hours']} horas"
+
         def played(k):
             if not (k.get("minutes_per_game") and daily):
                 return ""
@@ -443,7 +453,7 @@ class App:
                 f"Cada vitória no Chess.com com a conta \"{c['username'] or '(não configurada)'}\" soma "
                 f"{c.get('minutes_per_win', 0)} minutos de uso.\n"
                 f"Vale partida {'valendo ranking, ' if c['rated_only'] else ''}com pelo menos {c['min_moves']} lances, "
-                f"das últimas {c['window_hours']} horas. Vitória por abandono do rival não conta. Cada partida só vale uma vez."
+                f"{span(c)}. Vitória por abandono do rival não conta. Cada partida só vale uma vez."
                 f"{played(c)}"
             )
         )
@@ -458,7 +468,7 @@ class App:
                 text=(
                     f"Cada vitória no Lidraughts com a conta \"{d['username'] or '(não configurada)'}\" soma "
                     f"{d['minutes_per_win']} minutos de uso.\n"
-                    f"Vale: {names}. Pelo menos {d['min_moves']} lances, das últimas {d['window_hours']} horas; "
+                    f"Vale: {names}. Pelo menos {d['min_moves']} lances, {span(d)}; "
                     f"{'; '.join(against)}. Vitória porque o rival saiu não conta. Cada partida só vale uma vez."
                     f"{played(d)}"
                 )
@@ -543,6 +553,11 @@ class App:
         el = time.monotonic() - self.st_at if st.get("counting", not st["locked"]) else 0
         return max(0, st["remaining"] - el)
 
+    @staticmethod
+    def reset_note(st):
+        hour = st.get("resets_at")
+        return "" if hour is None else f" O que sobrar vale só até as {hour}h."
+
     def render_header(self):
         st = self.st
         if not st:
@@ -550,7 +565,7 @@ class App:
         if st.get("paused"):
             left = st["remaining"]
             self.head.configure(text=f"Pausado  {fmt(left)}", foreground=P.blue)
-            self.sub.configure(text=self.notice or "Seu tempo está guardado. Os bloqueios ficam ligados até você clicar em Retomar.")
+            self.sub.configure(text=self.notice or "Seu tempo está guardado. Os bloqueios ficam ligados até você clicar em Retomar." + self.reset_note(st))
             self.mini_lbl.configure(text=f"Pausado: {fmt(left)}", foreground=P.blue)
             self.mini_btn.configure(text="Abrir")
             self.show_pause("Retomar")
@@ -558,7 +573,7 @@ class App:
             left = self.time_left()
             self.head.configure(text=f"Liberado  {fmt(left)}", foreground=P.green)
             self.sub.configure(text="O tempo só é gasto enquanto o computador está em uso. Vai parar de usar? Clique em Pausar. "
-                                    "Outros desafios somam mais tempo.")
+                                    "Outros desafios somam mais tempo." + self.reset_note(st))
             self.mini_lbl.configure(text=f"Liberado: {fmt(left)}", foreground=P.green)
             self.mini_btn.configure(text="Abrir")
             self.show_pause("Pausar")
@@ -967,10 +982,12 @@ class AdminWindow:
         self.field(f, 4, "Máximo por dia sem vencer (min)", "max_played_minutes_per_day", c["max_played_minutes_per_day"], hint="partidas jogadas; 0 = desligado")
         self.field(f, 5, "Janela para jogar (min)", "play_window_minutes", c["play_window_minutes"], hint="só no modo tela cheia")
         self.field(f, 6, "Janelas de jogo por dia", "play_windows_per_day", c["play_windows_per_day"], hint="só no modo tela cheia")
-        ttk.Separator(f).grid(row=7, column=0, columnspan=3, sticky="we", pady=14)
-        ttk.Label(f, text="Agora", font=FONTS["bold"]).grid(row=8, column=0, sticky="w")
+        self.check(f, 7, "Zerar todo dia o tempo que sobrar (não guarda para o dia seguinte)", "daily_reset.enabled", c["daily_reset"]["enabled"])
+        self.field(f, 8, "Hora em que zera (0 a 23)", "daily_reset.hour", c["daily_reset"]["hour"], hint="3 = três da manhã")
+        ttk.Separator(f).grid(row=9, column=0, columnspan=3, sticky="we", pady=14)
+        ttk.Label(f, text="Agora", font=FONTS["bold"]).grid(row=10, column=0, sticky="w")
         row = ttk.Frame(f)
-        row.grid(row=9, column=0, columnspan=3, sticky="w", pady=6)
+        row.grid(row=11, column=0, columnspan=3, sticky="w", pady=6)
         self.grant_min = tk.StringVar(value="30")
         ttk.Button(row, text="Dar mais", command=self.grant).pack(side="left")
         ttk.Entry(row, textvariable=self.grant_min, width=6).pack(side="left", padx=6)
@@ -1088,7 +1105,7 @@ class AdminWindow:
         self.load_history()
 
     def build_summaries(self):
-        f = self.tab("Aprovados")
+        f = self.tab("Textos")
         f.columnconfigure(1, weight=1)
         f.rowconfigure(0, weight=1)
         self.sum_list = themed_listbox(f, width=34, exportselection=False)
@@ -1152,7 +1169,7 @@ class AdminWindow:
         self.btn_site.pack(side="left")
         self.remote_url = ""
         self.r_sum = tk.BooleanVar(value=bool(k["send_summaries"]))
-        ttk.Checkbutton(f, text="Mostrar no site também os textos dos resumos aprovados", variable=self.r_sum,
+        ttk.Checkbutton(f, text="Mostrar no site os textos dos resumos (aprovados e reprovados)", variable=self.r_sum,
                         command=lambda: self.call("/api/admin/remote_options", {"send_summaries": self.r_sum.get()})
                         ).grid(row=8, column=0, columnspan=3, sticky="w", pady=(14, 4))
         ttk.Label(
@@ -1297,7 +1314,7 @@ class AdminWindow:
         def fill(r):
             self.tree.delete(*self.tree.get_children())
             for h in r.get("history", []):
-                self.tree.insert("", "end", values=(fmt_ts(h["ts"]), h["kind"], "sim" if h["ok"] else "não", h["detail"]))
+                self.tree.insert("", "end", values=(fmt_ts(h["ts"]), LOG_NAMES.get(h["kind"], h["kind"]), "sim" if h["ok"] else "não", h["detail"]))
 
         self.call("/api/admin/history", cb=fill, busy="")
 
@@ -1306,7 +1323,8 @@ class AdminWindow:
             self.sum_data = r.get("summaries", [])
             self.sum_list.delete(0, "end")
             for s in self.sum_data:
-                self.sum_list.insert("end", f"{fmt_ts(s['ts'])}  {s['title'][:28]}")
+                mark = "" if s.get("ok", True) else "✗ "
+                self.sum_list.insert("end", f"{fmt_ts(s['ts'])}  {mark}{s['title'][:28]}")
 
         self.call("/api/admin/summaries", cb=fill, busy="")
 
@@ -1315,7 +1333,10 @@ class AdminWindow:
         if not sel:
             return
         s = self.sum_data[sel[0]]
-        out = f"{s['kind'].capitalize()}: {s['title']}\n\n{s['text']}\n"
+        out = f"{s['kind'].capitalize()}: {s['title']}\n"
+        if not s.get("ok", True):
+            out += f"REPROVADO. {s.get('feedback', '')}\n"
+        out += f"\n{s['text']}\n"
         for q, a in s["qa"]:
             out += f"\nPergunta: {q}\nResposta: {a}\n"
         self.sum_view.configure(state="normal")
@@ -1329,6 +1350,7 @@ class AdminWindow:
             "mode": g("mode"),
             "max_unlock_minutes": g("max_unlock_minutes"),
             "max_played_minutes_per_day": g("max_played_minutes_per_day"),
+            "daily_reset": {"enabled": g("daily_reset.enabled"), "hour": g("daily_reset.hour")},
             "play_window_minutes": g("play_window_minutes"),
             "play_windows_per_day": g("play_windows_per_day"),
             "blocked_processes": self.procs.get("1.0", "end").splitlines(),

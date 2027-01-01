@@ -6,14 +6,14 @@
 const SESSION_SECONDS = 14 * 24 * 3600;
 const COMMAND_SECONDS = 24 * 3600;   // comando que o PC não buscou nesse prazo é descartado
 const WATCH_SECONDS = 45;            // painel aberto: o PC passa a perguntar mais vezes
-const MAX_BODY = 300_000;
+const MAX_BODY = 600_000;
 const MAX_PENDING = 20;
 const MIN_ITERATIONS = 600_000;
 const COOKIE = "__Host-portao";
 const KINDS = ["grant", "lock", "pause", "resume", "config"];
 // Opções que o painel pode mudar. O PC confere de novo: senha, chave da IA e atualização ficam só no PC.
 const CONFIG_KEYS = [
-  "mode", "max_unlock_minutes", "max_played_minutes_per_day", "play_window_minutes", "play_windows_per_day",
+  "mode", "max_unlock_minutes", "max_played_minutes_per_day", "daily_reset", "play_window_minutes", "play_windows_per_day",
   "blocked_processes", "blocked_domains", "chess", "draughts", "summary", "blocklist",
 ];
 
@@ -139,7 +139,7 @@ async function sync(request, env) {
   if (!isObject(body.status) || !isObject(body.config)) throw new HttpError(400, "Pedido inválido.");
   const t = now();
   const results = Array.isArray(body.results) ? body.results.slice(0, 50) : [];
-  const list = (v) => (Array.isArray(v) ? JSON.stringify(v.slice(0, 200)) : null);
+  const list = (v) => (Array.isArray(v) ? JSON.stringify(v.slice(0, 600)) : null);
 
   const statements = results
     .filter((r) => isObject(r) && typeof r.id === "string")
@@ -151,10 +151,12 @@ async function sync(request, env) {
   statements.push(
     env.DB.prepare("UPDATE commands SET status = 'expired', done = ?1 WHERE status = 'pending' AND created < ?2").bind(t, t - COMMAND_SECONDS),
     env.DB.prepare(
-      `INSERT INTO pc (id, seen, status, config, history, summaries) VALUES (1, ?1, ?2, ?3, ?4, ?5)
+      // logs_at muda só quando o registro ou os resumos chegam: o painel não baixa tudo de novo a cada 5 s
+      `INSERT INTO pc (id, seen, status, config, history, summaries, logs_at) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)
        ON CONFLICT (id) DO UPDATE SET seen = ?1, status = ?2, config = ?3,
-         history = COALESCE(?4, pc.history), summaries = COALESCE(?5, pc.summaries)`,
-    ).bind(t, JSON.stringify(body.status), JSON.stringify(body.config), list(body.history), list(body.summaries)),
+         history = COALESCE(?4, pc.history), summaries = COALESCE(?5, pc.summaries),
+         logs_at = CASE WHEN ?4 IS NULL AND ?5 IS NULL THEN pc.logs_at ELSE ?6 END`,
+    ).bind(t, JSON.stringify(body.status), JSON.stringify(body.config), list(body.history), list(body.summaries), Date.now()),
   );
   await env.DB.batch(statements);
 
@@ -224,25 +226,27 @@ async function logout(request, env) {
   return json({ ok: true }, 200, { "Set-Cookie": cookie("", 0) });
 }
 
-async function panel(request, env) {
+async function panel(request, env, url) {
   await requireLogin(request, env);
   const t = now();
   const [, , pc, commands] = await env.DB.batch([
     env.DB.prepare("UPDATE pc SET watch_until = ?1 WHERE id = 1 AND watch_until < ?2").bind(t + WATCH_SECONDS, t + WATCH_SECONDS / 2),
     env.DB.prepare("UPDATE commands SET status = 'expired', done = ?1 WHERE status = 'pending' AND created < ?2").bind(t, t - COMMAND_SECONDS),
-    env.DB.prepare("SELECT seen, status, config, history, summaries FROM pc WHERE id = 1"),
+    env.DB.prepare("SELECT seen, status, config, history, summaries, logs_at FROM pc WHERE id = 1"),
     env.DB.prepare("SELECT id, created, kind, args, status, result FROM commands ORDER BY created DESC, rowid DESC LIMIT 12"),
   ]);
   const row = pc.results[0];
   const parse = (text, empty) => (text ? JSON.parse(text) : empty);
+  const rev = row ? row.logs_at : 0;
+  const unchanged = url.searchParams.get("rev") === String(rev);
   return json({
     ok: true,
     now: t,
     seen: row ? row.seen : 0,
     status: row ? parse(row.status, null) : null,
     config: row ? parse(row.config, null) : null,
-    history: row ? parse(row.history, []) : [],
-    summaries: row ? parse(row.summaries, []) : [],
+    rev,
+    ...(unchanged ? {} : { history: row ? parse(row.history, []) : [], summaries: row ? parse(row.summaries, []) : [] }),
     commands: commands.results.map((c) => ({ ...c, args: JSON.parse(c.args) })),
   });
 }
@@ -305,7 +309,7 @@ async function route(request, env, url) {
     const account = await env.DB.prepare("SELECT salt, iterations FROM account WHERE id = 1").first();
     return json({ ok: true, paired: Boolean(account), logged: await loggedIn(request, env), ...(account || {}) });
   }
-  if (key === "GET /api/panel") return panel(request, env);
+  if (key === "GET /api/panel") return panel(request, env, url);
   if (request.method === "POST") {
     requireSameSite(request, url);
     if (url.pathname === "/api/login") return login(request, env);

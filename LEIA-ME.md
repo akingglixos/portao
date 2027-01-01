@@ -9,6 +9,14 @@ Libera tempo de uso do computador em troca de desafios:
 
 Os tempos **somam** num saldo, até um teto (configurável). Quando o saldo acaba, o bloqueio volta.
 
+## O que sobra não passa para o dia seguinte
+
+Todo dia às **3 da manhã** o tempo que sobrou é zerado (e uma pausa é desfeita). Em *Responsável > Geral* (ou no site) dá para mudar a hora ou desligar, para o tempo voltar a ficar guardado. Com a opção ligada:
+
+- só contam partidas terminadas **depois** da última virada (senão daria para guardar vitórias sem verificar e usar no outro dia);
+- com o PC desligado na hora da virada, o tempo é zerado quando ele ligar;
+- logo depois de atualizar, o saldo atual fica até a próxima virada.
+
 ## O tempo só é gasto durante o uso
 
 - O saldo diminui enquanto o computador está em uso. Ele **não** diminui com o PC desligado ou suspenso, com o Windows na tela de login ou bloqueado (`Win+L`), nem pausado.
@@ -133,6 +141,10 @@ Faça com a conta da pessoa logada e você ao lado.
 
 > **Aviso de transparência:** a lógica (regras, Chess.com, damas, IA, serviço, interface) foi testada automaticamente em Linux. As partes que só existem no Windows (instalador, tarefa agendada, encerrar programas, arquivo `hosts`, perceber o Windows bloqueado, sair da sessão em tela cheia) foram escritas com cuidado mas **não foram executadas em um Windows real**. Por isso o teste acima: se algo se comportar diferente, o `guard.log` (abaixo) diz o que houve.
 
+## Registro de atividade
+
+Em *Responsável > Histórico* e na aba *Registro* do site (lá com filtros e o **uso por dia**): tempo ganho e zerado, pausas e retomadas (no PC ou pelo site), cada verificação de partidas, resumos aprovados e reprovados com o motivo, abertura do painel do responsável e senhas erradas, o que mudou nas opções, programas bloqueados que foram fechados, quando o PC ligou, voltou de suspensão ou teve a tela bloqueada, e atualizações. São guardados os últimos 1000 registros no PC (500 no site). Sites bloqueados que alguém tentou abrir **não** aparecem: o bloqueio pelo arquivo `hosts` não avisa o Portão.
+
 ## Acesso remoto pelo site
 
 Um site seu, na Cloudflare (plano gratuito), para ver a situação, o registro e os resumos, dar tempo, pausar, zerar e mudar opções pelo celular ou por outro computador.
@@ -150,7 +162,7 @@ Um site seu, na Cloudflare (plano gratuito), para ver a situação, o registro e
 
 - A senha do site não é enviada nem guardada: vai só uma conta feita com ela (PBKDF2). Cinco erros travam por 10 minutos.
 - A senha do responsável, a chave da IA e a configuração de atualização ficam só no PC: o site não as recebe e não consegue mudá-las.
-- Os textos dos resumos só vão para o site se você marcar a opção na aba *Remoto*.
+- Os textos dos resumos (aprovados e reprovados) vão para o site. Para não enviar, desmarque a opção na aba *Remoto*.
 - Quem tiver a senha do site pode liberar tempo e mudar os bloqueios. Não a salve no computador da criança.
 - Esqueceu a senha do site, ou perdeu o celular? Clique em *Conectar* de novo no PC, com uma senha nova: isso derruba todos os acessos abertos. Para apagar tudo do site, use *Desconectar*.
 - Se a criança desligar a internet, o site só mostra "PC desligado ou sem internet"; os bloqueios e o saldo continuam valendo no PC.
@@ -223,7 +235,7 @@ Saiba os limites antes de confiar:
 
 ## Privacidade
 
-Ficam no PC: configuração, histórico e os resumos aprovados (`C:\ProgramData\Portao`). Saem do PC: o nome da conta do Chess.com e do Lidraughts (consulta às APIs públicas, somente leitura) e o texto dos resumos e das respostas, enviados ao provedor de IA que você escolher (se usar o Ollama local, nada sai). Se você ligar o **acesso remoto**, vão também para o seu site na Cloudflare: situação, opções (inclusive os nomes das contas e as listas de bloqueio), registro de atividade e, só se você marcar, os textos dos resumos.
+Ficam no PC: configuração, histórico e os resumos aprovados (`C:\ProgramData\Portao`). Saem do PC: o nome da conta do Chess.com e do Lidraughts (consulta às APIs públicas, somente leitura) e o texto dos resumos e das respostas, enviados ao provedor de IA que você escolher (se usar o Ollama local, nada sai). Se você ligar o **acesso remoto**, vão também para o seu site na Cloudflare: situação, opções (inclusive os nomes das contas e as listas de bloqueio), registro de atividade, uso por dia e os textos dos resumos (estes podem ser desmarcados).
 
 ## Desinstalar
 
@@ -232,7 +244,7 @@ PowerShell como administrador, na pasta do instalador: `.\desinstalar.ps1`. Ele 
 ## Para quem quiser mexer no código
 
 ```
-python -m unittest discover -s tests -v                       # lógica, serviço, atualização e lançadores (162 testes)
+python -m unittest discover -s tests -v                       # lógica, serviço, atualização e lançadores (180 testes)
 xvfb-run -a python tests/smoke_gui.py [pasta_de_capturas]     # abre a interface de verdade e clica (precisa de display)
 python -m portao selftest                                     # o mesmo autoteste que o atualizador roda antes de instalar
 python tests/site_e2e.py [pasta_de_capturas]                  # site rodando local + serviço + navegador (instruções no arquivo)

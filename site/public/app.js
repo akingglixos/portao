@@ -6,6 +6,7 @@ const POLL_MS = 5000;
 const ONLINE_SECONDS = 75;
 
 let data = null;        // última resposta de /api/panel
+let logs = { rev: null, history: [], summaries: [] };  // só vêm de novo quando mudam
 let receivedAt = 0;     // relógio do navegador quando ela chegou
 let timer = null;
 let login = null;       // sal e repetições para a senha
@@ -69,6 +70,9 @@ async function start() {
 function showLogin() {
   clearTimeout(timer);
   data = null;
+  logs = { rev: null, history: [], summaries: [] };
+  historyKey = summariesKey = "";
+  for (const id of ["usage", "history", "summaries"]) $(id).replaceChildren();
   formBase = null;
   $("options").replaceChildren();
   show("login");
@@ -118,7 +122,8 @@ $("recheck").addEventListener("click", start);
 async function refresh() {
   clearTimeout(timer);
   try {
-    data = await api("/api/panel");
+    data = await api(`/api/panel?rev=${logs.rev ?? ""}`);
+    if (data.history) logs = { rev: data.rev, history: data.history, summaries: data.summaries };
     receivedAt = Date.now();
     render();
   } catch (error) {
@@ -169,6 +174,7 @@ function renderState(pc) {
     else if (pc.playing) [label, color, sub, time] = ["Jogando", "blue", "Janela de jogo aberta.", duration(pc.play_remaining)];
     else if (pc.locked) [label, color, sub] = ["Bloqueado", "red", "Sem tempo disponível."];
     else [label, color, sub] = ["Liberado", "green", pc.counting ? "Em uso." : "Tela do Windows bloqueada: o tempo não está sendo gasto."];
+    if (pc.resets_at != null && pc.remaining > 0) sub += ` O que sobrar zera às ${pc.resets_at}h.`;
     if (!online()) [label, color, sub] = [`Último estado: ${label.toLowerCase()}`, "off", "Comandos ficam guardados por 24 horas até o PC ligar."];
     if (pc.last_blocked && online()) sub += ` Último bloqueio: ${pc.last_blocked}.`;
   }
@@ -193,30 +199,98 @@ function renderCommands() {
   }));
 }
 
-const LOG_NAMES = { unlock: "Tempo", lock: "Bloqueio", pausa: "Pausa", resumo: "Resumo", config: "Opções", update: "Atualização", lista: "Lista", jogo: "Jogo" };
+const LOG_NAMES = { unlock: "Tempo", lock: "Bloqueio", pausa: "Pausa", resumo: "Resumo", config: "Opções", update: "Atualização",
+  lista: "Lista", jogo: "Jogo", xadrez: "Xadrez", damas: "Damas", acesso: "Painel do responsável", bloqueio: "Programa bloqueado", sistema: "PC" };
+const FILTERS = [
+  ["all", "Tudo", () => true],
+  ["time", "Tempo", (h) => ["unlock", "lock", "pausa"].includes(h.kind)],
+  ["games", "Jogos", (h) => ["xadrez", "damas", "jogo"].includes(h.kind) || (h.kind === "unlock" && /^(xadrez|damas):/.test(h.detail))],
+  ["summary", "Resumos", (h) => h.kind === "resumo" || (h.kind === "unlock" && h.detail.startsWith("resumo:"))],
+  ["parent", "Responsável", (h) => ["config", "acesso"].includes(h.kind) || h.detail.startsWith("responsável")],
+  ["pc", "PC", (h) => ["sistema", "update", "bloqueio", "lista"].includes(h.kind)],
+];
+const PAGE = 60;
+let filter = "all", shown = PAGE;
 let historyKey = "", summariesKey = "";
 
-function renderLog() {
-  // cada lista só é refeita quando muda; o resumo que está aberto continua aberto
-  const h = JSON.stringify(data.history), s = JSON.stringify(data.summaries);
-  if (h !== historyKey || !$("history").childElementCount) {
-    historyKey = h;
-    $("history").replaceChildren(...(data.history.length ? data.history.map((x) =>
-      el("li", {}, el("div", { class: "grow" },
-        el("time", { textContent: `${when(x.ts)} · ${LOG_NAMES[x.kind] || x.kind}${x.ok ? "" : " · não aprovado / falhou"}` }),
-        x.detail || ""))) : [el("li", { class: "muted", textContent: "Nada registrado ainda." })]));
-  }
-  if (s !== summariesKey || !$("summaries").childElementCount) {
-    summariesKey = s;
-    const open = new Set([...$("summaries").querySelectorAll("details[open]")].map((d) => d.dataset.ts));
-    $("summaries").replaceChildren(...(data.summaries.length ? data.summaries.map((x) =>
-      el("details", { "data-ts": x.ts, open: open.has(String(x.ts)) },
-        el("summary", { textContent: `${x.title} (${x.kind}, ${when(x.ts)})` }),
-        el("p", { textContent: x.text }),
-        ...(x.qa || []).map(([q, a]) => el("p", { textContent: `Pergunta: ${q}\nResposta: ${a}` }))))
-      : [el("p", { class: "muted", textContent: "Nenhum resumo aqui. O envio dos textos é ligado no PC, na aba Remoto." })]));
-  }
+const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+/** "Hoje", "Ontem" ou "qua., 30/12", comparando com o dia de referência. */
+function dayName(day, today) {
+  const yesterday = new Date(`${today}T12:00:00`);
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (day === today) return "Hoje";
+  if (day === isoDay(yesterday)) return "Ontem";
+  return new Date(`${day}T12:00:00`).toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit" });
 }
+
+function renderUsage() {
+  const pc = data.status;
+  // o "dia" do uso vira na hora em que o tempo zera, não à meia-noite
+  const today = isoDay(new Date(serverNow() * 1000 - (pc?.day_hour || 0) * 3600000));
+  const usage = [...(pc?.usage || [])].reverse();
+  $("usage").replaceChildren(...(usage.length ? usage.map((u) =>
+    el("li", {}, el("div", { class: "grow", textContent: dayName(u.day, today) }),
+      el("div", { class: "right" }, el("b", { textContent: `usou ${duration(u.used)}` }),
+        el("time", { textContent: `ganhou ${duration(u.earned)}` })))) : [el("li", { class: "muted", textContent: "Sem uso registrado ainda." })]));
+}
+
+function renderHistory() {
+  const today = isoDay(new Date(serverNow() * 1000));
+  const key = JSON.stringify([logs.rev, filter, shown, today]);
+  if (key === historyKey && $("history").childElementCount) return;
+  historyKey = key;
+  const matches = logs.history.filter(FILTERS.find(([id]) => id === filter)[2]);
+  const rows = [];
+  let lastDay = "";
+  for (const x of matches.slice(0, shown)) {
+    const when_ = new Date(x.ts * 1000), day = isoDay(when_);
+    if (day !== lastDay) rows.push(el("li", { class: "day", textContent: dayName(day, today) }));
+    lastDay = day;
+    const alert = !x.ok && (x.kind === "acesso" || /falhou|reprovad|não avaliou/.test(x.detail));
+    rows.push(el("li", {}, el("div", { class: "grow" },
+      el("time", { textContent: `${when_.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} · ${LOG_NAMES[x.kind] || x.kind}` }),
+      el("span", { class: alert ? "detail error" : "detail", textContent: x.detail.replaceAll(" | ", "\n") }))));
+  }
+  $("history").replaceChildren(...(rows.length ? rows : [el("li", { class: "muted", textContent: "Nada registrado aqui." })]));
+  $("more").hidden = matches.length <= shown;
+}
+
+function renderSummaries() {
+  // a lista só é refeita quando muda; o resumo que está aberto continua aberto
+  if (String(logs.rev) === summariesKey && $("summaries").childElementCount) return;
+  summariesKey = String(logs.rev);
+  const open = new Set([...$("summaries").querySelectorAll("details[open]")].map((d) => d.dataset.ts));
+  $("summaries").replaceChildren(...(logs.summaries.length ? logs.summaries.map((x) => {
+    const approved = x.ok !== false;
+    return el("details", { "data-ts": x.ts, open: open.has(String(x.ts)) },
+      el("summary", {}, el("span", { class: approved ? "ok" : "error", textContent: approved ? "Aprovado" : "Reprovado" }),
+        ` · ${x.title} (${x.kind}, ${when(x.ts)})`),
+      x.feedback ? el("p", { class: "muted", textContent: `Resposta da IA: ${x.feedback}` }) : null,
+      el("p", { textContent: x.text }),
+      ...(x.qa || []).map(([q, a]) => el("p", { textContent: `Pergunta: ${q}\nResposta: ${a}` })));
+  }) : [el("p", { class: "muted", textContent: "Nenhum resumo aqui ainda. O envio dos textos pode ser desligado no PC, na aba Remoto." })]));
+}
+
+function renderLog() {
+  renderUsage();
+  renderHistory();
+  renderSummaries();
+}
+
+$("filters").append(...FILTERS.map(([id, label]) => el("button", {
+  type: "button", textContent: label, class: id === "all" ? "on" : "",
+  onclick: (event) => {
+    filter = id;
+    shown = PAGE;
+    for (const b of $("filters").children) b.classList.toggle("on", b === event.target);
+    if (data) renderHistory();
+  },
+})));
+$("more").addEventListener("click", () => {
+  shown += PAGE;
+  if (data) renderHistory();
+});
 
 // ------------------------------------------------------------------ comandos
 let noticeTimer = null;
@@ -315,6 +389,8 @@ const SECTIONS = [
     ["mode", "Como bloquear", "select", "", [["programs", "Programas e sites da lista"], ["screen", "Tela cheia"]]],
     ["max_unlock_minutes", "Máximo de tempo guardado (min)", "int"],
     ["max_played_minutes_per_day", "Máximo por dia sem vencer (min)", "int", "0 = desligado"],
+    ["daily_reset.enabled", "Zerar todo dia o tempo que sobrar", "bool"],
+    ["daily_reset.hour", "Hora em que zera (0 a 23)", "int", "3 = três da manhã"],
     ["play_window_minutes", "Janela para jogar (min)", "int", "Só no modo tela cheia"],
     ["play_windows_per_day", "Janelas de jogo por dia", "int", "Só no modo tela cheia"],
   ]],

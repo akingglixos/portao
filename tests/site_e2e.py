@@ -152,6 +152,20 @@ with sync_playwright() as p:
     page.click("nav button[data-tab='log']")
     page.wait_for_selector("#summaries summary")
     page.click("#summaries summary")
+    check("Aprovado" in page.text_content("#summaries summary"), "resumo marcado como aprovado")
+    expect(page.locator("#usage")).to_contain_text("Hoje")
+    check("usou" in page.text_content("#usage") and "ganhou" in page.text_content("#usage"), "uso por dia")
+    page.click("#filters button:text-is('Responsável')")
+    parent = page.text_content("#history")
+    check("liberação pelo site" in parent and "vitória no xadrez" not in parent, "filtro Responsável")
+    page.click("#filters button:text-is('Jogos')")
+    expect(page.locator("#history")).not_to_contain_text("liberação pelo site")
+    page.click("#filters button:text-is('Tudo')")
+    again = page.evaluate("""async () => {
+        const first = await (await fetch('/api/panel')).json();
+        return await (await fetch('/api/panel?rev=' + first.rev)).json();
+    }""")
+    check("history" not in again and "status" in again, "registro sem mudança não é baixado de novo")
     check("<script>" in page.text_content("#summaries"), "texto da criança aparece como texto, não como página")
     check(page.locator("#summaries img, #summaries script").count() == 0, "nenhum HTML injetado")
     time.sleep(6)
@@ -166,12 +180,19 @@ with sync_playwright() as p:
     page.fill("#f-chess-minutes_per_win", "12")
     page.fill("#f-blocked_domains", "youtube.com\ntiktok.com")
     page.check("#options input[value='russian']")
+    page.uncheck("#f-daily_reset-enabled")
     time.sleep(6)  # a atualização automática não pode apagar o que está sendo digitado
     check(page.input_value("#f-chess-minutes_per_win") == "12", "formulário não é sobrescrito")
     page.click("#options button[type=submit]")
     check(wait(lambda: store.config["chess"]["minutes_per_win"] == 12), "opções chegam ao PC")
     check(store.config["blocked_domains"] == ["youtube.com", "tiktok.com"], "lista de sites atualizada")
     check("russian" in store.config["draughts"]["variants"], "caixas de marcar")
+    check(store.config["daily_reset"] == {"enabled": False, "hour": 3}, "opção de zerar por dia muda pelo site")
+    page.click("nav button[data-tab='log']")
+    expect(page.locator("#history")).to_contain_text("mudou pelo site", timeout=30000)
+    check("Zerar por dia: ligado: sim → não" in page.text_content("#history"), "registro diz o que mudou")
+    shot("3b-registro-depois")
+    page.click("nav button[data-tab='opts']")
     check(store.config["ai"]["api_key"] == "sk-segredo" and store.config["chess"]["username"] == "kid", "o resto não mudou")
 
     # PC desligado: o comando espera e pode ser cancelado

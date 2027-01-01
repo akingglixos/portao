@@ -87,11 +87,17 @@
 
     <div id="tab-log" hidden>
       <section class="card">
-        <h2>Atividade</h2>
-        <ul id="history" class="list"></ul>
+        <h2>Uso por dia</h2>
+        <ul id="usage" class="list"></ul>
       </section>
       <section class="card">
-        <h2>Resumos aprovados</h2>
+        <h2>Atividade</h2>
+        <div id="filters" class="chips" role="group" aria-label="Filtrar a atividade"></div>
+        <ul id="history" class="list"></ul>
+        <button id="more" hidden>Mostrar mais antigos</button>
+      </section>
+      <section class="card">
+        <h2>Resumos</h2>
         <div id="summaries"></div>
       </section>
     </div>

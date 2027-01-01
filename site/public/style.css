@@ -77,3 +77,11 @@ code { background: var(--chip); border-radius: 4px; padding: 1px 5px; overflow-w
 ol { padding-left: 20px; }
 fieldset.field { border: 0; padding: 0; }
 legend { padding: 0; margin-bottom: 2px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.chips button { min-height: 36px; padding: 5px 12px; border-radius: 999px; font-size: .9rem; }
+.chips button.on { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+.list li.day { font-weight: 600; font-size: .9rem; padding-top: 14px; }
+.list li.day:first-child { padding-top: 0; }
+.detail { white-space: pre-line; }
+.right { text-align: right; font-variant-numeric: tabular-nums; }
+#more { width: 100%; margin-top: 10px; }

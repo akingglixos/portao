@@ -18,9 +18,12 @@ from urllib.parse import urlparse
 
 from . import INSTALLER_LEVEL, __version__, ai_check, blocklist, chess_check, draughts_check, osops, remote, updater
 from .client import PORT
-from .core import Store, data_dir
+from .core import Store, data_dir, describe_changes
 
 TICK = 3  # segundos entre verificações
+AWAY_GAP = 300  # sem ciclo por mais que isso: o PC estava suspenso ou desligado
+KILL_LOG_EVERY = 600  # programa bloqueado que tenta abrir de novo não enche o registro
+USAGE_SENT = 14
 MAX_STEP = 15  # máximo descontado de uma vez: PC suspenso ou desligado não gasta saldo
 SAVE_EVERY = 10  # de quantos em quantos segundos o saldo vai para o disco
 UI_TIMEOUT = 45  # modo tela cheia: sem sinal da interface por tanto tempo => sai da sessão
@@ -76,6 +79,7 @@ class Guard:
         self.last_disc = time.time()
         self._saved_seen = 0.0
         self.note_version_change()
+        self.kill_logged = {}
         self.link = remote.Link(self)
 
     # ------------------------------------------------------------------ estado
@@ -98,6 +102,9 @@ class Guard:
             "paused": bool(st["paused"]),
             "counting": not locked and not self.away,
             "remaining": s.remaining(),
+            "resets_at": c["daily_reset"]["hour"] if c["daily_reset"]["enabled"] else None,
+            "day_hour": c["daily_reset"]["hour"],  # a hora em que o "dia" do uso vira, ligado ou não o zerar
+            "usage": [{"day": d, "used": int(u["used"]), "earned": int(u["earned"])} for d, u in sorted(st["usage"].items())[-USAGE_SENT:]],
             "play_remaining": max(0, int(st["challenge_until"] - now)) if playing else 0,
             "play_windows_left": max(0, c["play_windows_per_day"] - len(starts)),
             "mode": c["mode"],
@@ -114,16 +121,28 @@ class Guard:
             "summary": {k: c["summary"][k] for k in ("enabled", "min_words", "followup", "unlock_minutes", "block_paste")},
         }
 
+    def note_start(self, now=None):
+        """Anota que o PC ligou (chamado uma vez, quando o serviço sobe)."""
+        now = now or time.time()
+        s = self.store
+        with s.lock:
+            last = s.state.get("last_seen", 0)
+            seen = time.strftime(" Estava ativo pela última vez em %d/%m às %H:%M.", time.localtime(last)) if last else ""
+            s.state["last_seen"] = now
+            s.log("sistema", True, f"Portão {__version__} iniciado (PC ligado ou reiniciado).{seen}", now)
+
     # ------------------------------------------------------------------ saldo de tempo
     def settle(self, now=None):
         """Desconta do saldo o tempo de uso desde a última conta. Nada é descontado bloqueado,
         pausado ou com a sessão do Windows bloqueada / na tela de login."""
         s = self.store
         with s.lock:
+            s.rollover(now)
             mono = self.mono()
             step, self._mark = min(max(mono - self._mark, 0), MAX_STEP), mono
             if s.locked() or self.away:
                 return
+            s.count_usage("used", min(step, s.state["balance"]), now)
             s.consume(step)
             if s.state["balance"] <= 0:
                 s.log("lock", True, "o tempo acabou", now)
@@ -136,23 +155,23 @@ class Guard:
         self.settle(now)
         return self.store.grant(minutes, who, detail, now)
 
-    def pause(self, now=None):
+    def pause(self, now=None, who="no PC"):
         now = now or time.time()
         with self.store.lock:
             self.settle(now)
             if self.store.state["balance"] <= 0:
                 err(400, "Não há tempo para pausar.")
             if not self.store.state["paused"]:
-                self.store.set_paused(True, now)
+                self.store.set_paused(True, now, who)
         self.enforce(not self.store.playing(now), now)
         return {"ok": True, "remaining": self.store.remaining(), "message": "Tempo pausado. Ele fica guardado até você retomar."}
 
-    def resume(self, now=None):
+    def resume(self, now=None, who="no PC"):
         now = now or time.time()
         with self.store.lock:
             self.settle(now)  # o que passou pausado não conta
             if self.store.state["paused"]:
-                self.store.set_paused(False, now)
+                self.store.set_paused(False, now, who)
         locked = self.store.locked()
         self.enforce(locked, now)
         return {"ok": True, "remaining": self.store.remaining(), "message": "Tempo retomado."}
@@ -172,12 +191,17 @@ class Guard:
             if last and now < last - 300:  # o saldo não depende do relógio, mas a janela de jogo depende
                 s.state["challenge_until"] = 0
                 s.log("lock", True, "relógio voltou no tempo; janela de jogo fechada", now)
+            if last and now - last > AWAY_GAP:
+                s.log("sistema", True, f"o PC voltou de uma suspensão ({int(now - last) // 60} min parado)", now)
             s.state["last_seen"] = now
             if now - self._saved_seen > 60:
                 s.save_state()
                 self._saved_seen = now
-        self.away = self._is_away()
+        was_away, self.away = self.away, self._is_away()
         self.settle(now)
+        if self.away != was_away and not s.locked():  # só interessa quando há tempo que seria gasto
+            s.log("sistema", True, "tela do Windows bloqueada ou na tela de login: tempo parado" if self.away
+                  else "tela do Windows desbloqueada: tempo voltou a contar", now)
         locked = s.locked() and not s.playing(now)
         self.enforce(locked, now)
         self.maybe_check_updates(now)
@@ -190,6 +214,10 @@ class Guard:
             if locked:
                 killed = self.ops.kill_blocked(procs)
                 if killed:
+                    for name in dict.fromkeys(killed):
+                        if now - self.kill_logged.get(name, 0) >= KILL_LOG_EVERY:
+                            self.kill_logged[name] = now
+                            s.log("bloqueio", True, f"{name} foi fechado (está na lista de bloqueio)", now)
                     with s.lock:
                         s.state["blocked_hits"] += len(killed)
                         s.state["last_blocked"] = killed[0]
@@ -215,6 +243,10 @@ class Guard:
                 err(403, "A senha do responsável ainda não foi definida. Rode o instalador ou 'set-password'.")
             if not isinstance(pw, str) or not self.store.check_password(pw):
                 self.fail_times.append(now)
+                if len(self.fail_times) == 1:
+                    self.store.log("acesso", False, "senha do responsável errada no PC", now)
+                elif len(self.fail_times) == 5:
+                    self.store.log("acesso", False, "5 senhas erradas seguidas: painel travado por 5 minutos", now)
                 err(403, "Senha incorreta.")
 
     def ai_budget(self, now, gap=AI_GAP):
@@ -245,8 +277,9 @@ class Guard:
                 err(429, "Aguarde alguns segundos antes de verificar de novo.")
             self.chess_last = now
             try:
-                wins, played = chess_check.find_games(cfg["username"], cfg, self.store.state["consumed_games"], now, self.fetch)
+                wins, played = chess_check.find_games(cfg["username"], self._today_only(cfg, now), self.store.state["consumed_games"], now, self.fetch)
             except chess_check.ChessError as e:
+                self.store.log("xadrez", False, f"verificação falhou: {e}", now)
                 err(502, str(e))
             return self._award("xadrez", cfg, wins, played, now)
         finally:
@@ -264,12 +297,28 @@ class Guard:
                 err(429, "Aguarde alguns segundos antes de verificar de novo.")
             self.draughts_last = now
             try:
-                wins, played = draughts_check.find_games(cfg["username"], cfg, self.store.state["consumed_games"], now, self.damas)
+                wins, played = draughts_check.find_games(cfg["username"], self._today_only(cfg, now), self.store.state["consumed_games"], now, self.damas)
             except draughts_check.DraughtsError as e:
+                self.store.log("damas", False, f"verificação falhou: {e}", now)
                 err(502, str(e))
             return self._award("damas", cfg, wins, played, now)
         finally:
             self.draughts_lock.release()
+
+    def _today_only(self, cfg, now):
+        """Com a virada do dia ligada, partida terminada antes dela não vale mais (senão o tempo se guardaria assim)."""
+        if not self.store.config["daily_reset"]["enabled"]:
+            return cfg
+        hours = (now - self.store.day_start(now)) / 3600
+        return {**cfg, "window_hours": max(0, min(cfg["window_hours"], hours))}
+
+    def _valid_for(self, cfg):
+        r = self.store.config["daily_reset"]
+        return f"vale até as {r['hour']}h" if r["enabled"] else f"vale por {cfg['window_hours']} h"
+
+    def _since_text(self, cfg):
+        r = self.store.config["daily_reset"]
+        return f"desde as {r['hour']}h" if r["enabled"] else f"nas últimas {cfg['window_hours']} h"
 
     def _award(self, game, cfg, wins, played, now):
         """Vitória soma mais; partida jogada sem vencer soma menos, com teto por dia.
@@ -281,13 +330,15 @@ class Guard:
         if not per_game or not daily:
             per_game, played = 0, []
         if not wins and not played:
-            s.log(game, False, "nenhuma partida nova válida", now)
+            s.log(game, False, "verificou: nenhuma partida nova válida", now)
             msg = f"Nenhuma partida nova válida. Cada vitória soma {per_win} min."
+            if s.config["daily_reset"]["enabled"]:
+                msg += f" Só contam partidas de depois das {s.config['daily_reset']['hour']}h."
             if per_game:
                 msg += (f" Jogar sem vencer soma {per_game} min, se a partida tiver pelo menos {cfg['played_min_moves']} lances "
                         f"e durar {cfg['played_min_minutes']} min.")
             return {"ok": False, "found": 0, "played": 0, "added": 0, "message": msg}
-        day = time.strftime("%Y-%m-%d", time.localtime(now))
+        day = s.day_of(now)
         with s.lock:
             self.settle(now)
             before = s.state["balance"]
@@ -314,9 +365,11 @@ class Guard:
             if not used:
                 if kept:
                     msg = (f"Seu tempo está quase no máximo. A partida fica guardada: verifique de novo depois de usar um pouco "
-                           f"(vale por {cfg['window_hours']} h).")
+                           f"({self._valid_for(cfg)}).")
+                    s.log(game, False, "verificou: partida guardada porque o tempo está no máximo", now)
                 else:
                     msg = f"Hoje você já ganhou o máximo ({daily} min) por partidas sem vitória. Vitórias continuam somando."
+                    s.log(game, False, f"verificou: limite diário sem vencer ({daily} min) já usado", now)
                 return {"ok": False, "added": 0, "message": msg, **counts}
             s.state["consumed_games"] = (s.state["consumed_games"] + [w["url"] for w in used])[-500:]
             s.state["played_bonus"] = {"day": day, "minutes": today}
@@ -369,9 +422,11 @@ class Guard:
         try:
             res = self.ai.judge_summary(s.config["ai"], kind, title, text, cfg["followup"], age=cfg["age"])
         except ai_check.AIError as e:
+            s.log("resumo", False, f"{title}: a IA não avaliou ({e})", now)
             err(502, str(e))
         if res["decision"] == "reject":
-            s.log("resumo", False, f"{title}: reprovado", now)
+            s.log("resumo", False, f"{title}: reprovado. Motivo: {res['feedback'] or 'não informado'}", now)
+            s.keep_summary(kind, title, text, [], now, ok=False, feedback=res["feedback"])
             return {"ok": False, "decision": "reject", "message": res["feedback"] or "Não deu para ver que você conhece a obra. Escreva com mais detalhes."}
         if res["decision"] == "approve":
             secs = self._finalize_summary(kind, title, text, [], now)
@@ -379,6 +434,7 @@ class Guard:
         sid = uuid.uuid4().hex
         self.sessions = {k: v for k, v in self.sessions.items() if now - v["ts"] < 1200}
         self.sessions[sid] = {"kind": kind, "title": title, "text": text, "questions": res["questions"], "ts": now}
+        s.log("resumo", True, f"{title}: enviado; a IA fez perguntas", now)
         return {"ok": True, "decision": "followup", "session_id": sid, "questions": res["questions"], "message": res["feedback"]}
 
     def summary_answer(self, body, now=None):
@@ -406,7 +462,8 @@ class Guard:
             err(502, str(e))  # a etapa continua valendo para tentar de novo
         self.sessions.pop(str(body.get("session_id")), None)  # uma única tentativa por etapa
         if res["decision"] != "approve":
-            s.log("resumo", False, f"{sess['title']}: respostas reprovadas", now)
+            s.log("resumo", False, f"{sess['title']}: respostas reprovadas. Motivo: {res['feedback'] or 'não informado'}", now)
+            s.keep_summary(sess["kind"], sess["title"], sess["text"], qa, now, ok=False, feedback=res["feedback"])
             return {"ok": False, "decision": "reject", "message": res["feedback"] or "As respostas não bateram com o resumo."}
         secs = self._finalize_summary(sess["kind"], sess["title"], sess["text"], qa, now)
         return {"ok": True, "decision": "approve", "remaining": secs, "message": res["feedback"] or "Aprovado!"}
@@ -623,7 +680,7 @@ class Guard:
         c["remote"]["token"] = ""  # o código secreto do PC não sai do serviço
         return c
 
-    def admin_save(self, body, how=""):
+    def admin_save(self, body, how="no PC"):
         patch = body.get("config")
         if not isinstance(patch, dict):
             err(400, "Configuração inválida.")
@@ -631,8 +688,12 @@ class Guard:
         ai = patch.get("ai")
         if isinstance(ai, dict) and not str(ai.get("api_key", "")).strip():
             ai.pop("api_key", None)  # campo vazio = manter a chave atual
+        self.settle()  # a virada do dia pendente vale com a regra antiga
+        old = copy.deepcopy(self.store.config)
         warnings = self.store.update_config(patch)
-        self.store.log("config", True, "configuração alterada" + how)
+        changes = describe_changes(old, self.store.config)
+        if changes:
+            self.store.log("config", True, f"mudou {how}: " + " | ".join(changes))
         return {"ok": True, "warnings": warnings, "config": self.public_config()}
 
     def admin_grant(self, minutes, who, detail):
@@ -660,9 +721,9 @@ class Guard:
         if kind == "lock":
             return self.admin_lock("responsável (site)")["message"]
         if kind == "pause":
-            return self.pause()["message"]
+            return self.pause(who="pelo site")["message"]
         if kind == "resume":
-            return self.resume()["message"]
+            return self.resume(who="pelo site")["message"]
         if kind == "config":
             patch = args.get("config")
             if not isinstance(patch, dict):
@@ -670,7 +731,7 @@ class Guard:
             patch = {k: v for k, v in patch.items() if k in remote.SHARED}  # senha, IA e atualização nunca pelo site
             if not patch:
                 err(400, "Nada que possa ser mudado pelo site.")
-            warnings = self.admin_save({"config": patch}, how=" pelo site")["warnings"]
+            warnings = self.admin_save({"config": patch}, how="pelo site")["warnings"]
             return " ".join(["Opções salvas no PC.", *warnings])
         err(400, "Comando desconhecido: atualize o Portão no PC.")
 
@@ -690,6 +751,7 @@ class Guard:
 
     def remote_options(self, body):
         self.link.set_send_summaries(body.get("send_summaries"))
+        self.store.log("config", True, "textos dos resumos no site: " + ("sim" if body.get("send_summaries") else "não"))
         return {"ok": True, "message": "Opção salva."}
 
     def admin_test_chess(self, body, now=None):
@@ -700,10 +762,10 @@ class Guard:
             err(400, "Nome de usuário inválido (3 a 25 letras, números, _ ou -).")
         try:
             prof = self.fetch(chess_check.API.format(u=user.lower()))
-            wins, played = chess_check.find_games(user, cfg, [], now, self.fetch)
+            wins, played = chess_check.find_games(user, self._today_only(cfg, now), [], now, self.fetch)
         except chess_check.ChessError as e:
             err(502, str(e))
-        return {"ok": True, "message": f"Conta encontrada: {prof.get('username', user)}. Vitórias válidas nas últimas {cfg['window_hours']} h: {len(wins)}. Jogadas sem vitória que somam: {len(played)}."}
+        return {"ok": True, "message": f"Conta encontrada: {prof.get('username', user)}. Vitórias válidas {self._since_text(cfg)}: {len(wins)}. Jogadas sem vitória que somam: {len(played)}."}
 
     def admin_test_draughts(self, body, now=None):
         now = now or time.time()
@@ -713,10 +775,10 @@ class Guard:
             err(400, "Nome de usuário inválido (2 a 30 letras, números, _ ou -).")
         try:
             prof = draughts_check.profile(user, self.damas)
-            wins, played = draughts_check.find_games(user, cfg, [], now, self.damas)
+            wins, played = draughts_check.find_games(user, self._today_only(cfg, now), [], now, self.damas)
         except draughts_check.DraughtsError as e:
             err(502, str(e))
-        return {"ok": True, "message": f"Conta encontrada: {prof.get('username', user)}. Vitórias válidas nas últimas {cfg['window_hours']} h: {len(wins)}. Jogadas sem vitória que somam: {len(played)}."}
+        return {"ok": True, "message": f"Conta encontrada: {prof.get('username', user)}. Vitórias válidas {self._since_text(cfg)}: {len(wins)}. Jogadas sem vitória que somam: {len(played)}."}
 
     def admin_test_ai(self):
         cfg = self.store.config["ai"]
@@ -798,6 +860,7 @@ class Handler(BaseHTTPRequestHandler):
                 g.admin_ok(body.get("password"))
                 s = g.store
                 if path == "/api/admin/config":
+                    s.log("acesso", True, "painel do responsável aberto no PC")
                     return self._send(200, {"ok": True, "config": g.public_config()})
                 if path == "/api/admin/save":
                     return self._send(200, g.admin_save(body))
@@ -885,6 +948,7 @@ def run(port=None):
         log(f"não consegui abrir a porta: {e!r}")
         sys.exit(PORT_BUSY_CODE)
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    guard.note_start()
     threading.Thread(target=guard.link.run, daemon=True).start()
     log(f"Portão {__version__} no ar")
     while True:

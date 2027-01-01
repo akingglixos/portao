@@ -59,7 +59,8 @@ class Base(unittest.TestCase):
         self.store = Store(self.d)
         self.store.set_password("senha-forte")
         self.store.update_config({"blocked_domains": ["youtube.com"], "blocked_processes": ["discord"],
-                                  "draughts": {"enabled": True, "username": "Kid"}})
+                                  "draughts": {"enabled": True, "username": "Kid"},
+                                  "daily_reset": {"enabled": False}})  # a virada do dia: test_daily.py
         self.clock, self.ops, self.games = Clock(), Ops(), []
         self.guard = Guard(self.store, ops=self.ops, ai=FakeAI(), mono=self.clock, damas=self.damas)
 

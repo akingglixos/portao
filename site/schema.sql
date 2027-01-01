@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS pc (
   status TEXT NOT NULL,
   config TEXT NOT NULL,
   history TEXT,
-  summaries TEXT
+  summaries TEXT,
+  logs_at INTEGER NOT NULL DEFAULT 0   -- quando o registro ou os resumos mudaram
 );
 CREATE TABLE IF NOT EXISTS commands (
   id TEXT PRIMARY KEY,

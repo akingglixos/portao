@@ -31,14 +31,15 @@ WATCHING = 4           # ...com o painel aberto no navegador
 MAX_WAIT = 120         # ...depois de erros seguidos
 TIMEOUT = 20
 MAX_REPLY = 500_000
-HISTORY = 200
-SUMMARIES = 20
+HISTORY = 500
+HISTORY_BYTES = 150_000
+SUMMARIES = 30
 SUMMARY_BYTES = 100_000  # o site recusa pedidos grandes demais; os resumos mais antigos ficam de fora
 LOCAL_HOSTS = ("127.0.0.1", "localhost")  # só para testar com o site rodando no próprio computador
 
 # Opções que vão para o painel e podem voltar mudadas. Tudo o que não está aqui fica só no PC.
 SHARED = (
-    "mode", "max_unlock_minutes", "max_played_minutes_per_day", "play_window_minutes", "play_windows_per_day",
+    "mode", "max_unlock_minutes", "max_played_minutes_per_day", "daily_reset", "play_window_minutes", "play_windows_per_day",
     "blocked_processes", "blocked_domains", "chess", "draughts", "summary", "blocklist",
 )
 _TOKEN = re.compile(r"[0-9a-f]{64}")
@@ -252,14 +253,18 @@ class Link:
             status = g.status()
             config = shared_config(s.config)
             history = [
-                {"ts": h["ts"], "kind": h["kind"], "ok": h["ok"], "detail": str(h["detail"])[:300]}
+                {"ts": h["ts"], "kind": h["kind"], "ok": h["ok"], "detail": str(h["detail"])[:600]}
                 for h in s.state["history"][-HISTORY:][::-1]
             ]
+            size = sum(len(h["detail"].encode("utf-8")) + 70 for h in history)
+            while size > HISTORY_BYTES:
+                size -= len(history.pop()["detail"].encode("utf-8")) + 70
             summaries = []
             if self.settings()["send_summaries"]:
                 summaries = [
                     {"ts": x["ts"], "kind": x["kind"], "title": x["title"][:200], "text": x["text"][:4000],
-                     "qa": [[str(q)[:500], str(a)[:1000]] for q, a in x["qa"]]}
+                     "qa": [[str(q)[:500], str(a)[:1000]] for q, a in x["qa"]],
+                     "ok": x.get("ok", True), "feedback": str(x.get("feedback", ""))[:600]}
                     for x in s.state["summaries"][-SUMMARIES:][::-1]
                 ]
                 while len(json.dumps(summaries, ensure_ascii=False).encode("utf-8")) > SUMMARY_BYTES:

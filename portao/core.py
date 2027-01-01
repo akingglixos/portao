@@ -6,6 +6,7 @@ uma porta local. Assim, quem usa o PC (conta padrão) não consegue editar o
 estado para se liberar.
 """
 import copy
+import datetime
 import hashlib
 import hmac
 import json
@@ -23,6 +24,7 @@ DEFAULT_CONFIG = {
     "mode": "programs",  # "programs": bloqueia programas/sites | "screen": tela cheia
     "max_unlock_minutes": 240,  # teto do saldo de tempo guardado
     "max_played_minutes_per_day": 30,  # teto diário do tempo por partidas jogadas sem vencer
+    "daily_reset": {"enabled": True, "hour": 3},  # o tempo que sobrar é zerado todo dia a essa hora
     "play_window_minutes": 45,  # modo "screen": tempo para jogar sem a tela cheia
     "play_windows_per_day": 3,  # modo "screen": quantas janelas de jogo por 24 h
     "blocked_processes": [],
@@ -80,13 +82,15 @@ DEFAULT_CONFIG = {
         "enabled": False,
         "url": "",
         "token": "",  # código secreto deste PC no site
-        "send_summaries": False,  # mandar também os textos dos resumos
+        "send_summaries": True,  # mandar também os textos dos resumos
     },
 }
 
 DEFAULT_STATE = {
     "balance": 0,  # segundos de uso guardados; só diminuem enquanto o computador está em uso
     "paused": False,
+    "balance_day": "",  # a que "dia" pertence o saldo (o dia vira na hora escolhida, não à meia-noite)
+    "usage": {},  # por dia: segundos usados e ganhos
     "played_bonus": {"day": "", "minutes": 0},  # quanto já saiu hoje por partidas sem vitória
     "unlocked_until": 0,  # modelo antigo (até a 1.2.x): só é lido para converter em saldo
     "challenge_until": 0,
@@ -183,6 +187,71 @@ def _clean(patch, default, path=""):
     return out
 
 
+HISTORY_KEPT = 1000
+SUMMARIES_KEPT = 80
+USAGE_DAYS = 30
+
+# Nome de cada opção no registro de mudanças. O que não está aqui (senha, ligação com o site) é anotado por quem muda.
+SECTION_NAMES = {"chess": "Xadrez", "draughts": "Damas", "summary": "Resumo", "ai": "IA", "blocklist": "Lista do GitHub",
+                 "update": "Atualização", "daily_reset": "Zerar por dia"}
+OPTION_NAMES = {
+    "mode": "como bloquear", "max_unlock_minutes": "máximo de tempo guardado (min)",
+    "max_played_minutes_per_day": "máximo por dia sem vencer (min)", "play_window_minutes": "janela para jogar (min)",
+    "play_windows_per_day": "janelas por dia", "blocked_processes": "programas bloqueados", "blocked_domains": "sites bloqueados",
+    "enabled": "ligado", "hour": "hora da virada", "username": "usuário", "window_hours": "contar partidas das últimas (h)",
+    "time_classes": "ritmos", "rated_only": "só com ranking", "min_moves": "mínimo de lances", "minutes_per_win": "vitória soma (min)",
+    "minutes_per_game": "jogar sem vencer soma (min)", "played_min_moves": "lances mínimos sem vencer",
+    "played_min_minutes": "duração mínima sem vencer (min)", "variants": "tipos de damas", "allow_computer": "vale contra o computador",
+    "min_computer_level": "nível mínimo do computador", "min_words": "mínimo de palavras", "followup": "perguntas extras",
+    "avoid_repeat_days": "não repetir por (dias)", "block_paste": "bloquear colar", "unlock_minutes": "resumo soma (min)",
+    "age": "idade", "provider": "serviço", "api_key": "chave", "model": "modelo", "base_url": "endereço",
+    "max_per_day": "avaliações por dia", "repo": "repositório",
+}
+
+
+VALUE_NAMES = {
+    "programs": "programas e sites", "screen": "tela cheia", "bullet": "bullet", "blitz": "blitz", "rapid": "rápida",
+    "daily": "diária", "brazilian": "brasileira", "standard": "internacional", "russian": "russa", "frisian": "frísia",
+}
+
+
+def _show(v, key=""):
+    if key in ("mode", "time_classes", "variants"):
+        return VALUE_NAMES.get(v, str(v))
+    if isinstance(v, bool):
+        return "sim" if v else "não"
+    return str(v) if v not in ("", None) else "(vazio)"
+
+
+def describe_changes(old, new):
+    """Frases curtas com o que mudou entre duas configurações. Nunca mostra a chave da IA."""
+    out = []
+
+    def compare(a, b, key, prefix):
+        name = prefix + OPTION_NAMES.get(key, key)
+        if isinstance(b, dict):
+            section = SECTION_NAMES.get(key, key) + ": "
+            for k in b:
+                compare(a.get(k), b[k], k, section)
+        elif a == b:
+            return
+        elif key == "api_key":
+            out.append(prefix + "chave da IA trocada")
+        elif isinstance(b, list):
+            added = [_show(x, key) for x in b if x not in (a or [])]
+            removed = [_show(x, key) for x in (a or []) if x not in b]
+            if added or removed:  # só mudar a ordem não conta
+                parts = (["entrou " + ", ".join(added)] if added else []) + (["saiu " + ", ".join(removed)] if removed else [])
+                out.append(f"{name}: {'; '.join(parts)}")
+        else:
+            out.append(f"{name}: {_show(a, key)} → {_show(b, key)}")
+
+    for key in DEFAULT_CONFIG:
+        if key not in ("password", "remote"):
+            compare(old.get(key), new.get(key), key, "")
+    return out
+
+
 class Store:
     def __init__(self, directory=None):
         self.dir = directory or data_dir()
@@ -252,6 +321,7 @@ class Store:
             if d["username"] and not draughts_check.valid_username(d["username"]):
                 warnings.append(f"Usuário do Lidraughts inválido, mantive o anterior: {d['username']}")
                 d["username"] = self.config["draughts"]["username"]
+            merged["daily_reset"]["hour"] = min(merged["daily_reset"]["hour"], 23)
             s["unlock_minutes"] = max(1, s["unlock_minutes"])
             s["min_words"] = max(10, s["min_words"])
             s["age"] = max(5, min(s["age"], 99))
@@ -294,8 +364,12 @@ class Store:
                 elif ok not in procs:
                     procs.append(ok)
             merged["blocked_processes"] = procs
+            reset_changed = merged["daily_reset"] != self.config["daily_reset"]
             self.config = merged
             self.save_config()
+            if reset_changed:  # trocar a hora não zera na mesma hora: a regra nova vale da próxima virada em diante
+                self.state["balance_day"] = self.day_of()
+                self.save_state()
         return warnings
 
     # ---------- senha ----------
@@ -325,35 +399,84 @@ class Store:
         with self.lock:
             self.state["balance"] = max(0, self.state["balance"] - max(0, seconds))
 
+    # ---------- virada do dia ----------
+    def day_of(self, now=None):
+        """O "dia" do saldo, no relógio do PC: antes da hora da virada ainda é o dia anterior."""
+        d = datetime.datetime.fromtimestamp(now or time.time())
+        if d.hour < self.config["daily_reset"]["hour"]:
+            d -= datetime.timedelta(days=1)
+        return d.date().isoformat()
+
+    def day_start(self, now=None):
+        """Quando o dia atual começou (horário da última virada)."""
+        day = datetime.date.fromisoformat(self.day_of(now))
+        return datetime.datetime.combine(day, datetime.time(self.config["daily_reset"]["hour"])).timestamp()
+
+    def rollover(self, now=None):
+        """Se o dia virou, zera o tempo que sobrou (quando essa opção está ligada)."""
+        with self.lock:
+            today, last = self.day_of(now), self.state["balance_day"]
+            if today == last:
+                return
+            if last and today < last:
+                # relógio ou fuso voltou: um dia é só espera; mais que isso, a data anterior estava errada
+                if (datetime.date.fromisoformat(last) - datetime.date.fromisoformat(today)).days > 1:
+                    self.state["balance_day"] = today
+                    self.save_state()
+                return
+            self.state["balance_day"] = today
+            lost = self.remaining()
+            if last and self.config["daily_reset"]["enabled"] and (lost or self.state["paused"]):
+                self.state["balance"] = 0
+                self.state["paused"] = False
+                self.state["challenge_until"] = 0
+                self.log("lock", True, f"virada do dia: {lost // 60} min que sobraram foram zerados", now)
+            self.save_state()
+
+    def count_usage(self, key, seconds, now=None):
+        """Soma ao resumo do dia: key é "used" (tempo gasto) ou "earned" (tempo ganho)."""
+        if seconds <= 0:
+            return
+        with self.lock:
+            usage = self.state["usage"]
+            day = usage.setdefault(self.day_of(now), {"used": 0, "earned": 0})
+            day[key] = day[key] + seconds
+            for old in sorted(usage)[:-USAGE_DAYS]:
+                del usage[old]
+
     def log(self, kind, ok, detail="", now=None):
         with self.lock:
             h = self.state["history"]
-            h.append({"ts": int(now or time.time()), "kind": kind, "ok": bool(ok), "detail": detail[:300]})
-            del h[:-500]
+            h.append({"ts": int(now or time.time()), "kind": kind, "ok": bool(ok), "detail": detail[:600]})
+            del h[:-HISTORY_KEPT]
             self.save_state()
 
     def grant(self, minutes, who, detail="", now=None):
         """Soma 'minutes' ao saldo (até o teto). Devolve os segundos de saldo."""
         with self.lock:
+            self.rollover(now)  # tempo dado depois da virada não pode ser zerado junto com o de ontem
             cap = self.config["max_unlock_minutes"] * 60
+            before = self.state["balance"]
             self.state["balance"] = max(self.state["balance"], min(self.state["balance"] + minutes * 60, cap))
+            self.count_usage("earned", self.state["balance"] - before, now)
             self.state["challenge_until"] = 0
             self.log("unlock", True, f"{who}: {detail} (+{minutes} min)", now)
             return self.remaining()
 
-    def set_paused(self, on, now=None):
+    def set_paused(self, on, now=None, who="no PC"):
         with self.lock:
             self.state["paused"] = bool(on)
             self.state["challenge_until"] = 0
-            self.log("pausa", True, ("pausado" if on else "retomado") + f" com {self.remaining() // 60} min de saldo", now)
+            self.log("pausa", True, f"{'pausado' if on else 'retomado'} {who} com {self.remaining() // 60} min de saldo", now)
 
     def relock(self, who, now=None):
         """Zera o saldo e bloqueia."""
         with self.lock:
+            lost = self.remaining()
             self.state["balance"] = 0
             self.state["paused"] = False
             self.state["challenge_until"] = 0
-            self.log("lock", True, who, now)
+            self.log("lock", True, f"{who}: tempo zerado ({lost // 60} min)", now)
 
     # ---------- resumos já usados ----------
     def text_used(self, title, text, days, now=None):
@@ -374,11 +497,12 @@ class Store:
             del self.state["used_texts"][:-1000]
             self.save_state()
 
-    def keep_summary(self, kind, title, text, qa, now=None):
-        """Guarda o resumo aprovado (e as respostas) para o responsável poder ler depois."""
+    def keep_summary(self, kind, title, text, qa, now=None, ok=True, feedback=""):
+        """Guarda o resumo (aprovado ou não) e as respostas para o responsável poder ler depois."""
         with self.lock:
             self.state["summaries"].append(
-                {"ts": int(now or time.time()), "kind": kind, "title": title, "text": text, "qa": [list(x) for x in qa]}
+                {"ts": int(now or time.time()), "kind": kind, "title": title, "text": text, "qa": [list(x) for x in qa],
+                 "ok": bool(ok), "feedback": str(feedback)[:600]}
             )
-            del self.state["summaries"][:-60]
+            del self.state["summaries"][:-SUMMARIES_KEPT]
             self.save_state()

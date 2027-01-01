@@ -133,6 +133,7 @@ class GuardCase(unittest.TestCase):
             "summary": {"min_words": 10, "unlock_minutes": 30},
             "blocked_domains": ["youtube.com"], "blocked_processes": ["discord"],
             "ai": {"api_key": "x"}, "update": {"repo": REPO, "enabled": True},
+            "daily_reset": {"enabled": False},  # a virada do dia tem testes próprios (test_daily.py), com horários fixos
         })
         cls.gh = FakeGitHub()
         cls.ai, cls.ops = FakeAI(), FakeOps()
