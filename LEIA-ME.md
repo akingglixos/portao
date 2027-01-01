@@ -133,6 +133,30 @@ Faça com a conta da pessoa logada e você ao lado.
 
 > **Aviso de transparência:** a lógica (regras, Chess.com, damas, IA, serviço, interface) foi testada automaticamente em Linux. As partes que só existem no Windows (instalador, tarefa agendada, encerrar programas, arquivo `hosts`, perceber o Windows bloqueado, sair da sessão em tela cheia) foram escritas com cuidado mas **não foram executadas em um Windows real**. Por isso o teste acima: se algo se comportar diferente, o `guard.log` (abaixo) diz o que houve.
 
+## Acesso remoto pelo site
+
+Um site seu, na Cloudflare (plano gratuito), para ver a situação, o registro e os resumos, dar tempo, pausar, zerar e mudar opções pelo celular ou por outro computador.
+
+**Como funciona:** o PC é quem procura o site, a cada 20 segundos (a cada 4 enquanto o painel está aberto). Nada entra na rede da casa e nenhuma porta é aberta no PC. Com o PC desligado, o que você mandar fica esperando por 24 horas (e dá para cancelar).
+
+**Ligar (uma vez):**
+
+1. O site é publicado pela própria Cloudflare a partir da pasta `site/` deste repositório (*Workers & Pages > Create > Import a repository*, com *Root directory* = `site`). Cada envio para a `main` publica o site de novo.
+2. Na Cloudflare, abra o Worker `portao-remoto` > *Settings* > *Variables and Secrets* > *Add*: tipo **Secret**, nome `CODIGO_ATIVACAO`, valor com 8 caracteres ou mais, só seu.
+3. No PC (versão 1.4.0 ou mais nova): *Responsável > aba Remoto*. Informe o endereço do site, o código de ativação e crie a **senha do site** (10 caracteres ou mais, diferente das outras).
+4. Abra o endereço no celular e entre. Para virar um ícone na tela inicial, use *Adicionar à tela de início* no navegador.
+
+**Segurança:**
+
+- A senha do site não é enviada nem guardada: vai só uma conta feita com ela (PBKDF2). Cinco erros travam por 10 minutos.
+- A senha do responsável, a chave da IA e a configuração de atualização ficam só no PC: o site não as recebe e não consegue mudá-las.
+- Os textos dos resumos só vão para o site se você marcar a opção na aba *Remoto*.
+- Quem tiver a senha do site pode liberar tempo e mudar os bloqueios. Não a salve no computador da criança.
+- Esqueceu a senha do site, ou perdeu o celular? Clique em *Conectar* de novo no PC, com uma senha nova: isso derruba todos os acessos abertos. Para apagar tudo do site, use *Desconectar*.
+- Se a criança desligar a internet, o site só mostra "PC desligado ou sem internet"; os bloqueios e o saldo continuam valendo no PC.
+
+Instalar uma versão nova do Portão continua sendo só pelo painel do próprio PC.
+
 ## Atualizações e como voltar atrás
 
 O Portão confere o GitHub quando liga e a cada 6 horas. Se houver versão nova, ele só **avisa**: aparece "Atualização X disponível (instala o responsável)" no rodapé da janela da pessoa. **Nada é instalado sem a senha do responsável.**
@@ -191,6 +215,7 @@ Saiba os limites antes de confiar:
 | A IA reprova um resumo que a criança considera bom | Em *Resumo*, confira a idade (10) e baixe o mínimo de palavras; leia o resumo reprovado no histórico para ver o motivo dado. |
 | "Não achei o arquivo bloqueios.txt" | Crie `bloqueios.txt` na raiz da branch `main` do repositório configurado na aba *Atualização* (o repositório precisa ser público). |
 | Erro na interface | `.portao_ui.log` na pasta pessoal do usuário. |
+| O site mostra "PC desligado ou sem internet" | O PC está ligado e com internet? A aba *Remoto* mostra o último contato e o motivo do erro. Se disser que o PC não está mais ligado ao site, clique em *Conectar* de novo. |
 | Depois de atualizar, algo não funciona | Responsável > Atualização > **Voltar para a versão anterior**. Se o painel não abrir: `.\voltar.ps1` como administrador. `C:\ProgramData\Portao\supervisor.log` mostra quando o serviço reiniciou ou voltou de versão, e `guard.err` o erro da versão que caiu. |
 | "Não achei versões publicadas" na aba Atualização | O repositório precisa ser público, ter pelo menos uma *Release* e o nome certo (`usuario/nome`). A release precisa ter os arquivos `portao-X.Y.Z.zip` e `manifest.json`. |
 | "Não consegui falar com o GitHub [...]" na aba Atualização | A mensagem diz o motivo (certificado, DNS, firewall, tempo esgotado) e o detalhe técnico entre colchetes. Se o `curl.exe` do Windows funciona e o serviço não, costuma ser antivírus ou firewall barrando o Python do serviço: libere `pythonw.exe`/`python.exe` da pasta do Python usado pelo Portão. O Portão tenta sozinho uma segunda via pelo `curl.exe` do Windows antes de mostrar o erro. |
@@ -198,7 +223,7 @@ Saiba os limites antes de confiar:
 
 ## Privacidade
 
-Ficam no PC: configuração, histórico e os resumos aprovados (`C:\ProgramData\Portao`). Saem do PC: o nome da conta do Chess.com e do Lidraughts (consulta às APIs públicas, somente leitura) e o texto dos resumos e das respostas, enviados ao provedor de IA que você escolher (se usar o Ollama local, nada sai).
+Ficam no PC: configuração, histórico e os resumos aprovados (`C:\ProgramData\Portao`). Saem do PC: o nome da conta do Chess.com e do Lidraughts (consulta às APIs públicas, somente leitura) e o texto dos resumos e das respostas, enviados ao provedor de IA que você escolher (se usar o Ollama local, nada sai). Se você ligar o **acesso remoto**, vão também para o seu site na Cloudflare: situação, opções (inclusive os nomes das contas e as listas de bloqueio), registro de atividade e, só se você marcar, os textos dos resumos.
 
 ## Desinstalar
 
@@ -207,11 +232,12 @@ PowerShell como administrador, na pasta do instalador: `.\desinstalar.ps1`. Ele 
 ## Para quem quiser mexer no código
 
 ```
-python -m unittest discover -s tests -v                       # lógica, serviço, atualização e lançadores (144 testes)
+python -m unittest discover -s tests -v                       # lógica, serviço, atualização e lançadores (162 testes)
 xvfb-run -a python tests/smoke_gui.py [pasta_de_capturas]     # abre a interface de verdade e clica (precisa de display)
 python -m portao selftest                                     # o mesmo autoteste que o atualizador roda antes de instalar
+python tests/site_e2e.py [pasta_de_capturas]                  # site rodando local + serviço + navegador (instruções no arquivo)
 ```
-`portao/core.py` (regras e estado), `chess_check.py`, `draughts_check.py`, `ai_check.py`, `osops.py` (Windows), `guard.py` (serviço e API local), `ui.py` (telas), `updater.py` (baixar, conferir e trocar de versão), `selftest.py`.
+`portao/core.py` (regras e estado), `chess_check.py`, `draughts_check.py`, `ai_check.py`, `osops.py` (Windows), `guard.py` (serviço e API local), `ui.py` (telas), `updater.py` (baixar, conferir e trocar de versão), `remote.py` (ligação com o site), `selftest.py`. O site fica em `site/` (`src/index.js` é o servidor, `public/` o painel, `schema.sql` o banco).
 
 **Publicar uma versão** (só depois de testada e aprovada):
 

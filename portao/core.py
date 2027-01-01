@@ -76,6 +76,12 @@ DEFAULT_CONFIG = {
         "enabled": True,  # verificar sozinho e avisar (instalar sempre exige a senha)
         "repo": "",  # "usuario/nome" no GitHub
     },
+    "remote": {  # acesso pelo site; só muda pela aba Remoto (conectar / desconectar)
+        "enabled": False,
+        "url": "",
+        "token": "",  # código secreto deste PC no site
+        "send_summaries": False,  # mandar também os textos dos resumos
+    },
 }
 
 DEFAULT_STATE = {
@@ -96,6 +102,7 @@ DEFAULT_STATE = {
     "ai_calls": [],  # horários das últimas chamadas à IA (para o limite por hora e por dia)
     "remote_block": {"checked": 0, "programs": [], "sites": [], "ignored": [], "error": ""},
     "skip_update": "",  # não avisar dessa versão (nem de menores): usada depois de voltar atrás
+    "remote_done": [],  # comandos do site já executados (para não repetir)
     "update": {"checked": 0, "latest": "", "notes": "", "zip_url": "", "sha256": "", "level": 1, "error": ""},
 }
 
@@ -228,6 +235,7 @@ class Store:
         warnings = []
         with self.lock:
             cleaned = _clean(patch, DEFAULT_CONFIG)
+            cleaned.pop("remote", None)  # a ligação com o site não muda por aqui
             # as listas vêm inteiras da tela, então substituem (não somam)
             merged = deep_merge(self.config, cleaned)
             c, s = merged["chess"], merged["summary"]
@@ -267,12 +275,13 @@ class Store:
             from .osops import is_protected_domain
 
             ai_host = (urlparse(merged["ai"]["base_url"]).hostname or "") if merged["ai"]["provider"] != "anthropic" else ""
+            site_host = (urlparse(merged["remote"]["url"]).hostname or "") if merged["remote"]["token"] else ""
             doms = []
             for d in merged["blocked_domains"]:
                 ok = clean_domain(d)
                 if not ok:
                     warnings.append(f"Site ignorado (inválido): {d}")
-                elif is_protected_domain(ok, (ai_host,)):
+                elif is_protected_domain(ok, (ai_host, site_host)):
                     warnings.append(f"Site ignorado (o Portão precisa dele para funcionar): {ok}")
                 elif ok not in doms:
                     doms.append(ok)

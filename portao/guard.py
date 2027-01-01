@@ -16,7 +16,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
-from . import INSTALLER_LEVEL, __version__, ai_check, blocklist, chess_check, draughts_check, osops, updater
+from . import INSTALLER_LEVEL, __version__, ai_check, blocklist, chess_check, draughts_check, osops, remote, updater
 from .client import PORT
 from .core import Store, data_dir
 
@@ -76,6 +76,7 @@ class Guard:
         self.last_disc = time.time()
         self._saved_seen = 0.0
         self.note_version_change()
+        self.link = remote.Link(self)
 
     # ------------------------------------------------------------------ estado
     def status(self, now=None):
@@ -547,9 +548,10 @@ class Guard:
 
     # ------------------------------------------------------------------ lista de bloqueio do GitHub
     def _protected_hosts(self):
-        """Endereços de que o Portão depende além dos fixos: o servidor da IA, se não for a Anthropic."""
-        c = self.store.config["ai"]
-        return (urlparse(c["base_url"]).hostname or "",) if c["provider"] != "anthropic" else ()
+        """Endereços de que o Portão depende além dos fixos: o servidor da IA (se não for a Anthropic) e o site remoto."""
+        c, r = self.store.config["ai"], self.store.config["remote"]
+        ai = (urlparse(c["base_url"]).hostname or "") if c["provider"] != "anthropic" else ""
+        return (ai, remote.host_of(r["url"]) if r["token"] else "")
 
     def effective_blocks(self):
         """Lista que vale de verdade: a do painel mais a do GitHub (se ligada), sem o que o Portão não pode bloquear."""
@@ -618,9 +620,10 @@ class Guard:
         c.pop("password", None)
         c["ai"]["api_key_set"] = bool(c["ai"]["api_key"])
         c["ai"]["api_key"] = ""
+        c["remote"]["token"] = ""  # o código secreto do PC não sai do serviço
         return c
 
-    def admin_save(self, body):
+    def admin_save(self, body, how=""):
         patch = body.get("config")
         if not isinstance(patch, dict):
             err(400, "Configuração inválida.")
@@ -629,8 +632,65 @@ class Guard:
         if isinstance(ai, dict) and not str(ai.get("api_key", "")).strip():
             ai.pop("api_key", None)  # campo vazio = manter a chave atual
         warnings = self.store.update_config(patch)
-        self.store.log("config", True, "configuração alterada")
+        self.store.log("config", True, "configuração alterada" + how)
         return {"ok": True, "warnings": warnings, "config": self.public_config()}
+
+    def admin_grant(self, minutes, who, detail):
+        try:
+            m = max(1, min(int(minutes), 1440))
+        except (TypeError, ValueError):
+            err(400, "Minutos inválidos.")
+        s = self.store
+        with s.lock:
+            self.settle()
+            s.state["paused"] = False
+            secs = self.grant(m, who, detail)
+        return {"ok": True, "remaining": secs, "message": f"Somei {m} min. Tempo disponível: {secs // 60} min."}
+
+    def admin_lock(self, who):
+        self.settle()
+        self.store.relock(who)
+        return {"ok": True, "message": "Tempo zerado: bloqueado agora."}
+
+    # ------------------------------------------------------------------ pedidos vindos do site
+    def remote_command(self, kind, args):
+        """Executa um comando do painel remoto e devolve a mensagem para mostrar lá."""
+        if kind == "grant":
+            return self.admin_grant(args.get("minutes"), "responsável (site)", "liberação pelo site")["message"]
+        if kind == "lock":
+            return self.admin_lock("responsável (site)")["message"]
+        if kind == "pause":
+            return self.pause()["message"]
+        if kind == "resume":
+            return self.resume()["message"]
+        if kind == "config":
+            patch = args.get("config")
+            if not isinstance(patch, dict):
+                err(400, "Configuração inválida.")
+            patch = {k: v for k, v in patch.items() if k in remote.SHARED}  # senha, IA e atualização nunca pelo site
+            if not patch:
+                err(400, "Nada que possa ser mudado pelo site.")
+            warnings = self.admin_save({"config": patch}, how=" pelo site")["warnings"]
+            return " ".join(["Opções salvas no PC.", *warnings])
+        err(400, "Comando desconhecido: atualize o Portão no PC.")
+
+    def remote_pair(self, body):
+        try:
+            self.link.pair(body.get("url"), body.get("code"), body.get("site_password"))
+        except remote.RemoteError as e:
+            err(502, str(e))
+        self.store.log("config", True, "acesso remoto ligado")
+        return {"ok": True, "message": "Conectado. Abra o site no celular e entre com a senha que você criou."}
+
+    def remote_unpair(self):
+        told = self.link.unpair()
+        self.store.log("config", True, "acesso remoto desligado")
+        return {"ok": True, "message": "Acesso remoto desligado." if told else
+                "Desligado neste PC, mas não consegui avisar o site: os dados antigos continuam lá."}
+
+    def remote_options(self, body):
+        self.link.set_send_summaries(body.get("send_summaries"))
+        return {"ok": True, "message": "Opção salva."}
 
     def admin_test_chess(self, body, now=None):
         now = now or time.time()
@@ -742,19 +802,17 @@ class Handler(BaseHTTPRequestHandler):
                 if path == "/api/admin/save":
                     return self._send(200, g.admin_save(body))
                 if path == "/api/admin/grant":
-                    try:
-                        m = max(1, min(int(body.get("minutes", 0)), 1440))
-                    except (TypeError, ValueError):
-                        err(400, "Minutos inválidos.")
-                    with s.lock:
-                        g.settle()
-                        s.state["paused"] = False
-                        secs = g.grant(m, "responsável", "liberação manual")
-                    return self._send(200, {"ok": True, "remaining": secs, "message": f"Somei {m} min. Tempo disponível: {secs // 60} min."})
+                    return self._send(200, g.admin_grant(body.get("minutes", 0), "responsável", "liberação manual"))
                 if path == "/api/admin/lock":
-                    g.settle()
-                    s.relock("responsável")
-                    return self._send(200, {"ok": True, "message": "Tempo zerado: bloqueado agora."})
+                    return self._send(200, g.admin_lock("responsável"))
+                if path == "/api/admin/remote_info":
+                    return self._send(200, g.link.info())
+                if path == "/api/admin/remote_pair":
+                    return self._send(200, g.remote_pair(body))
+                if path == "/api/admin/remote_unpair":
+                    return self._send(200, g.remote_unpair())
+                if path == "/api/admin/remote_options":
+                    return self._send(200, g.remote_options(body))
                 if path == "/api/admin/history":
                     return self._send(200, {"ok": True, "history": s.state["history"][-200:][::-1]})
                 if path == "/api/admin/summaries":
@@ -827,6 +885,7 @@ def run(port=None):
         log(f"não consegui abrir a porta: {e!r}")
         sys.exit(PORT_BUSY_CODE)
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=guard.link.run, daemon=True).start()
     log(f"Portão {__version__} no ar")
     while True:
         try:

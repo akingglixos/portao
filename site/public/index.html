@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#f3f4f8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#14161c" media="(prefers-color-scheme: dark)">
+<title>Portão remoto</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <img src="icon.svg" alt="" width="34" height="34">
+    <div>
+      <h1>Portão remoto</h1>
+      <p id="conn" class="muted"></p>
+    </div>
+    <button id="logout" class="link" hidden>Sair</button>
+  </header>
+
+  <p id="loading" class="card">Carregando...</p>
+
+  <section id="unpaired" class="card" hidden>
+    <h2>Nenhum PC ligado ainda</h2>
+    <ol>
+      <li>Na Cloudflare, crie o segredo <code>CODIGO_ATIVACAO</code> (8 caracteres ou mais) neste Worker.</li>
+      <li>No PC, abra o Portão, entre em <b>Responsável</b> e vá na aba <b>Remoto</b>.</li>
+      <li>Informe o endereço deste site, o código de ativação e crie a senha do site.</li>
+    </ol>
+    <button id="recheck" class="primary">Já fiz isso</button>
+  </section>
+
+  <form id="login" class="card" hidden>
+    <h2>Entrar</h2>
+    <label for="password">Senha do site</label>
+    <input id="password" type="password" autocomplete="current-password" required>
+    <button class="primary" type="submit">Entrar</button>
+    <p id="login-msg" class="error" role="alert"></p>
+    <p class="muted small">Esqueceu? Conecte de novo pela aba Remoto do painel no PC, com uma senha nova.</p>
+  </form>
+
+  <div id="app" hidden>
+    <nav>
+      <button data-tab="home" class="on">Início</button>
+      <button data-tab="log">Registro</button>
+      <button data-tab="opts">Opções</button>
+    </nav>
+    <p id="notice" class="notice" role="status" hidden></p>
+
+    <div id="tab-home">
+      <section class="card hero">
+        <p id="state-label" class="label"></p>
+        <p id="state-time" class="big"></p>
+        <p id="state-sub" class="muted"></p>
+      </section>
+      <section class="card">
+        <h2>Dar tempo</h2>
+        <div class="row" id="quick">
+          <button data-min="15">+15 min</button>
+          <button data-min="30">+30 min</button>
+          <button data-min="60">+1 hora</button>
+        </div>
+        <form id="grant" class="row">
+          <input id="minutes" type="number" inputmode="numeric" min="1" max="1440" placeholder="outro (min)" aria-label="Minutos" required>
+          <button type="submit">Dar</button>
+        </form>
+      </section>
+      <section class="card">
+        <h2>Controle</h2>
+        <div class="row">
+          <button id="pause">Pausar</button>
+          <button id="resume">Retomar</button>
+        </div>
+        <button id="lock" class="danger">Bloquear agora (zera o tempo)</button>
+        <p class="muted small">A pausa pode ser desfeita no próprio PC. Para bloquear de verdade, zere o tempo.</p>
+      </section>
+      <section class="card" id="cmd-card" hidden>
+        <h2>Enviados ao PC</h2>
+        <ul id="commands" class="list"></ul>
+      </section>
+    </div>
+
+    <div id="tab-log" hidden>
+      <section class="card">
+        <h2>Atividade</h2>
+        <ul id="history" class="list"></ul>
+      </section>
+      <section class="card">
+        <h2>Resumos aprovados</h2>
+        <div id="summaries"></div>
+      </section>
+    </div>
+
+    <div id="tab-opts" hidden>
+      <form id="options"></form>
+    </div>
+  </div>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

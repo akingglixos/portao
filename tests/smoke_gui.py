@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from helpers import FakeGitHub, make_root  # noqa: E402
 from test_all import FakeAI, FakeOps, game  # noqa: E402
+from test_remote import FakeSite  # noqa: E402
 
 from portao import __version__, blocklist, theme, ui, updater  # noqa: E402
 from portao.client import ApiClient  # noqa: E402
@@ -263,17 +264,41 @@ def main():
     shot(root, "20_escuro_admin_bloqueios")
     a.nb.select(3)
     shot(root, "21_escuro_admin_resumo")
+    # --- acesso remoto (site de mentira)
+    site = FakeSite()
+    guard.link.send = site
     a.nb.select(6)
+    pump(root, lambda: "Desligado" in a.remote_lbl.cget("text"), 3)
+    check("Desligado" in a.remote_lbl.cget("text") and str(a.btn_unpair.cget("state")) == "disabled", "aba Remoto começa desligada")
+    a.r_url.set("portao.exemplo.workers.dev")
+    a.r_code.set("codigo-1234")
+    a.r_pw.set("senha-do-site-boa")
+    a.r_pw2.set("outra-senha-qualquer")
+    a.remote_pair()
+    check("diferentes" in a.status.cget("text") and not site.calls, "senhas diferentes não conectam")
+    a.r_pw2.set("senha-do-site-boa")
+    a.remote_pair()
+    check(pump(root, lambda: "Ligado" in a.remote_lbl.cget("text"), 10), f"conectado pelo painel: {a.remote_lbl.cget('text')!r}")
+    check(a.r_pw.get() == "" and a.r_code.get() == "" and str(a.btn_unpair.cget("state")) == "normal", "campos limpos e botão Desconectar ativo")
+    guard.link.sync()
+    a.load_remote()
+    check(pump(root, lambda: "Último contato" in a.remote_lbl.cget("text"), 5), "mostra o último contato")
+    shot(root, "22b_escuro_admin_remoto")
+    ui.messagebox.askyesno = lambda *x, **k: True
+    a.remote_unpair()
+    check(pump(root, lambda: "Desligado" in a.remote_lbl.cget("text"), 5), "desconectado pelo painel")
+
+    a.nb.select(7)
     pump(root, lambda: bool(a.tree.get_children()), 3)
     shot(root, "22_escuro_admin_historico")
-    a.nb.select(7)
+    a.nb.select(8)
     shot(root, "23_escuro_admin_resumos")
     a.nb.select(5)
-    a.nb.select(6)
+    a.nb.select(7)
     pump(root, lambda: bool(a.tree.get_children()), 3)
     check(bool(a.tree.get_children()), "histórico preenchido")
     shot(root, "9_admin_historico")
-    a.nb.select(7)
+    a.nb.select(8)
     pump(root, lambda: a.sum_list.size() > 0, 3)
     check(a.sum_list.size() == 1, "resumo aprovado aparece para o responsável ler")
     a.sum_list.selection_set(0)
@@ -285,7 +310,7 @@ def main():
     check(pump(root, lambda: not store.locked()), "botão 'liberar por N min' funciona")
 
     # --- aba Atualização: avisar, instalar só com confirmação, voltar
-    a.nb.select(8)
+    a.nb.select(9)
     shot(root, "24_escuro_admin_atualizacao")
     check(pump(root, lambda: "Versão instalada" in a.ver_lbl.cget("text")), f"versão instalada: {a.ver_lbl.cget('text')!r}")
     check("1.0.0" in a.prev_lbl.cget("text"), f"versão anterior: {a.prev_lbl.cget('text')!r}")

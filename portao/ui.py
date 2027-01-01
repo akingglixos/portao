@@ -892,7 +892,7 @@ class AdminWindow:
         t = self.top
         t.title("Portão - Responsável")
         t.configure(bg=P.bg)
-        t.geometry("860x680")
+        t.geometry("900x680")
         t.attributes("-topmost", True)
         t.protocol("WM_DELETE_WINDOW", self.close)
         f = ttk.Frame(t, padding=16)
@@ -912,6 +912,7 @@ class AdminWindow:
         self.build_summary(cfg)
         self.build_ai(cfg)
         self.build_blocks(cfg)
+        self.build_remote(cfg)
         self.build_history()
         self.build_summaries()
         self.build_update(cfg)
@@ -1122,6 +1123,88 @@ class AdminWindow:
         self.btn_back = ttk.Button(row, text="Voltar para a versão anterior", command=self.update_rollback, state="disabled")
         self.btn_back.pack(side="left")
         self.load_update()
+
+    def build_remote(self, c):
+        k = c["remote"]
+        f = self.tab("Remoto")
+        f.columnconfigure(2, weight=1)
+        ttk.Label(f, text="Ver e controlar o Portão pelo celular ou outro computador", font=FONTS["bold"]).grid(row=0, column=0, columnspan=3, sticky="w")
+        self.remote_lbl = ttk.Label(f, text="", wraplength=760, justify="left")
+        self.remote_lbl.grid(row=1, column=0, columnspan=3, sticky="w", pady=(4, 10))
+        # estes campos não entram no "Salvar": só valem ao clicar em Conectar
+        self.r_url, self.r_code, self.r_pw, self.r_pw2 = (tk.StringVar(value=v) for v in (k["url"], "", "", ""))
+        ttk.Label(f, text="Endereço do site").grid(row=2, column=0, sticky="w", pady=4, padx=(0, 14))
+        ttk.Entry(f, textvariable=self.r_url, width=52).grid(row=2, column=1, columnspan=2, sticky="w")
+        ttk.Label(f, text="ex.: https://portao-remoto.SEUNOME.workers.dev", style="Muted.TLabel").grid(row=3, column=1, columnspan=2, sticky="w")
+        rows = (("Código de ativação", self.r_code, "segredo CODIGO_ATIVACAO da Cloudflare"),
+                ("Senha do site", self.r_pw, "10 caracteres ou mais"),
+                ("Repita a senha do site", self.r_pw2, ""))
+        for i, (label, var, hint) in enumerate(rows, start=4):
+            ttk.Label(f, text=label).grid(row=i, column=0, sticky="w", pady=4, padx=(0, 14))
+            ttk.Entry(f, textvariable=var, width=24, show="*").grid(row=i, column=1, sticky="w")
+            ttk.Label(f, text=hint, style="Muted.TLabel").grid(row=i, column=2, sticky="w", padx=10)
+        row = ttk.Frame(f)
+        row.grid(row=7, column=0, columnspan=3, sticky="w", pady=(10, 0))
+        ttk.Button(row, text="Conectar", style="Primary.TButton", command=self.remote_pair).pack(side="left", padx=(0, 10))
+        self.btn_unpair = ttk.Button(row, text="Desconectar", command=self.remote_unpair, state="disabled")
+        self.btn_unpair.pack(side="left", padx=(0, 10))
+        self.btn_site = ttk.Button(row, text="Abrir o site", command=lambda: webbrowser.open(self.remote_url), state="disabled")
+        self.btn_site.pack(side="left")
+        self.remote_url = ""
+        self.r_sum = tk.BooleanVar(value=bool(k["send_summaries"]))
+        ttk.Checkbutton(f, text="Mostrar no site também os textos dos resumos aprovados", variable=self.r_sum,
+                        command=lambda: self.call("/api/admin/remote_options", {"send_summaries": self.r_sum.get()})
+                        ).grid(row=8, column=0, columnspan=3, sticky="w", pady=(14, 4))
+        ttk.Label(
+            f,
+            text="O PC envia ao site a situação, as opções e o registro de atividade. Não envia a senha do responsável nem a chave da IA. "
+            "Conectar de novo troca a senha do site (serve também se você esquecer).",
+            style="Muted.TLabel", wraplength=760, justify="left",
+        ).grid(row=9, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        self.load_remote()
+
+    def load_remote(self):
+        def fill(r):
+            if not r.get("ok"):
+                return
+            self.remote_url = r["url"]
+            if not r["enabled"]:
+                text, color = "Desligado. Para ligar, preencha os campos abaixo e clique em Conectar.", P.muted
+            elif r["error"]:
+                text, color = f"Ligado, mas com problema: {r['error']}", P.red
+            elif r["last_ok"]:
+                text, color = f"Ligado. Último contato com o site: {fmt_ts(r['last_ok'])}.", P.green
+            else:
+                text, color = "Ligado. Aguardando o primeiro contato...", P.muted
+            self.remote_lbl.configure(text=text, foreground=color)
+            self.btn_unpair.configure(state="normal" if r["enabled"] else "disabled")
+            self.btn_site.configure(state="normal" if r["enabled"] else "disabled")
+
+        self.call("/api/admin/remote_info", cb=fill, busy="")
+
+    def remote_pair(self):
+        if self.r_pw.get() != self.r_pw2.get():
+            return self.say("As duas senhas do site estão diferentes.", P.red)
+
+        def done(r):
+            if r.get("ok"):
+                for var in (self.r_code, self.r_pw, self.r_pw2):
+                    var.set("")
+                self.top.after(2500, lambda: self.alive and self.load_remote())
+            self.load_remote_keep_message(r)
+
+        self.call("/api/admin/remote_pair", {"url": self.r_url.get(), "code": self.r_code.get(), "site_password": self.r_pw.get()},
+                  cb=done, busy="Conectando ao site...")
+
+    def load_remote_keep_message(self, result):
+        """Atualiza o quadro de situação sem apagar a resposta que acabou de chegar."""
+        self.load_remote()
+        self.top.after(600, lambda: self.alive and self.say(result.get("message", ""), P.green if result.get("ok") else P.red))
+
+    def remote_unpair(self):
+        if not messagebox.askyesno("Desconectar", "Desligar o acesso pelo site? Os dados guardados no site serão apagados.", parent=self.top):
+            return
+        self.call("/api/admin/remote_unpair", cb=self.load_remote_keep_message, busy="Desconectando...")
 
     # -- ações
     def load_blocklist(self):

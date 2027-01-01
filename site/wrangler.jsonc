@@ -1,8 +1,13 @@
 {
-  // Site de acesso remoto do Portão (Cloudflare Workers). O "name" precisa ser igual ao nome do Worker no painel.
   "name": "portao-remoto",
   "main": "src/index.js",
   "compatibility_date": "2026-12-01",
   "workers_dev": true,
-  "preview_urls": false
+  "preview_urls": false,
+  // Páginas do painel (servidas direto); tudo em /api/ passa pelo src/index.js
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "portao-remoto", "database_id": "053596c4-164c-4147-bc5a-1f6c2eb5e3c5" }
+  ],
+  "observability": { "enabled": true }
 }

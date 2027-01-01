@@ -29,7 +29,7 @@ def run(expected_version=None):
                     compile(fh.read(), f, "exec")
 
     def imports():
-        for m in ("core", "chess_check", "draughts_check", "ai_check", "osops", "client", "updater", "blocklist", "theme", "guard"):
+        for m in ("core", "chess_check", "draughts_check", "ai_check", "osops", "client", "updater", "blocklist", "theme", "remote", "guard"):
             importlib.import_module("portao." + m)
         try:
             import tkinter  # noqa: F401
