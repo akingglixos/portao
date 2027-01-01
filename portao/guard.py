@@ -276,12 +276,21 @@ class Guard:
             if now - self.chess_last < 10:
                 err(429, "Aguarde alguns segundos antes de verificar de novo.")
             self.chess_last = now
+            report = {"floor": now - cfg["window_hours"] * 3600}
             try:
-                wins, played = chess_check.find_games(cfg["username"], self._today_only(cfg, now), self.store.state["consumed_games"], now, self.fetch)
+                wins, played = chess_check.find_games(cfg["username"], self._today_only(cfg, now), self.store.state["consumed_games"], now, self.fetch, report)
             except chess_check.ChessError as e:
                 self.store.log("xadrez", False, f"verificação falhou: {e}", now)
                 err(502, str(e))
-            return self._award("xadrez", cfg, wins, played, now)
+            result = self._award("xadrez", cfg, wins, played, now)
+            refused, latest = self._refused_text(cfg, report), self._newest_text(report)
+            if refused:
+                self.store.log("xadrez", False, f"vitórias que não contaram: {refused}", now)
+                result["message"] += f" Vitórias que não contaram: {refused}."
+            if not result.get("found") and latest:
+                self.store.log("xadrez", False, latest, now)
+                result["message"] += f" {latest[0].upper()}{latest[1:]}."
+            return result
         finally:
             self.chess_lock.release()
 
@@ -311,6 +320,30 @@ class Guard:
             return cfg
         hours = (now - self.store.day_start(now)) / 3600
         return {**cfg, "window_hours": max(0, min(cfg["window_hours"], hours))}
+
+    def _refused_text(self, cfg, report):
+        """Por que cada vitória recente ficou de fora (as 3 mais novas)."""
+        reset = self.store.config["daily_reset"]
+        reasons = {
+            "old": f"terminou antes das {reset['hour']}h, a virada do dia",
+            "variant": "não é xadrez comum",
+            "pace": "ritmo de jogo não aceito",
+            "unrated": "partida sem ranking",
+            "abandoned": "o rival abandonou",
+            "short": f"menos de {cfg['min_moves']} lances",
+        }
+        out = []
+        for item in report.get("refused", [])[-3:]:
+            when = time.strftime("%d/%m %H:%M", time.localtime(item["end_time"]))
+            extra = ", vale só como partida jogada" if item["as_played"] else ""
+            out.append(f"contra {item['opponent']} em {when} ({reasons[item['why']]}{extra})")
+        return "; ".join(out)
+
+    def _newest_text(self, report):
+        if not report.get("newest"):
+            return ""
+        when = time.strftime("%d/%m %H:%M", time.localtime(report["newest"]))
+        return f"última partida que o Chess.com mostrou: {when}"
 
     def _valid_for(self, cfg):
         r = self.store.config["daily_reset"]
@@ -762,10 +795,17 @@ class Guard:
             err(400, "Nome de usuário inválido (3 a 25 letras, números, _ ou -).")
         try:
             prof = self.fetch(chess_check.API.format(u=user.lower()))
-            wins, played = chess_check.find_games(user, self._today_only(cfg, now), [], now, self.fetch)
+            report = {"floor": now - cfg["window_hours"] * 3600}
+            wins, played = chess_check.find_games(user, self._today_only(cfg, now), [], now, self.fetch, report)
         except chess_check.ChessError as e:
             err(502, str(e))
-        return {"ok": True, "message": f"Conta encontrada: {prof.get('username', user)}. Vitórias válidas {self._since_text(cfg)}: {len(wins)}. Jogadas sem vitória que somam: {len(played)}."}
+        message = f"Conta encontrada: {prof.get('username', user)}. Vitórias válidas {self._since_text(cfg)}: {len(wins)}. Jogadas sem vitória que somam: {len(played)}."
+        refused, latest = self._refused_text(cfg, report), self._newest_text(report)
+        if refused:
+            message += f" Vitórias que não contaram: {refused}."
+        if latest:
+            message += f" {latest[0].upper()}{latest[1:]}."
+        return {"ok": True, "message": message}
 
     def admin_test_draughts(self, body, now=None):
         now = now or time.time()

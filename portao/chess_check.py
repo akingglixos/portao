@@ -62,43 +62,85 @@ def find_wins(username, cfg, consumed, now=None, fetch=fetch_json):
     return find_games(username, cfg, consumed, now, fetch)[0]
 
 
-def find_games(username, cfg, consumed, now=None, fetch=fetch_json):
-    """Partidas ainda não usadas: (vitórias válidas, jogadas até o fim sem vitória válida)."""
+def archive_urls(u, now, fetch):
+    """Arquivos a ler: os dois últimos da lista e o do mês atual, mesmo que a lista ainda não o tenha.
+    O Chess.com guarda a lista em cache; na virada do mês (21h do último dia, no horário de Brasília)
+    o arquivo novo pode existir antes de aparecer nela."""
+    listed = fetch(API.format(u=u) + "/games/archives").get("archives", [])[-2:]
+    month = time.strftime("%Y/%m", time.gmtime(now))
+    current = API.format(u=u) + f"/games/{month}"
+    if any(url.endswith("/" + month) for url in listed):
+        current = None
+    return listed, current
+
+
+def find_games(username, cfg, consumed, now=None, fetch=fetch_json, report=None):
+    """Partidas ainda não usadas: (vitórias válidas, jogadas até o fim sem vitória válida).
+
+    `report`, se vier, é preenchido com "newest" (fim da partida mais nova que o Chess.com mostrou) e
+    "refused" (vitórias que não contaram como vitória: rival, fim, motivo). "floor" diz desde quando
+    procurar vitórias que ficaram de fora por serem antigas."""
     if not valid_username(username):
         raise ChessError("O usuário do Chess.com não está configurado direito.")
     now = now or time.time()
     u = username.lower()
     since = now - cfg["window_hours"] * 3600
+    floor = min(since, report.get("floor", since)) if report is not None else since
     classes = set(cfg["time_classes"])
     consumed = set(consumed)
 
-    archives = fetch(API.format(u=u) + "/games/archives").get("archives", [])[-2:]  # mês atual e anterior
-    wins, played = [], []
-    for url in archives:
-        for g in fetch(url).get("games", []):
-            if g.get("rules") != "chess" or g.get("end_time", 0) < since:
-                continue
-            if g.get("time_class") not in classes or (cfg["rated_only"] and not g.get("rated")):
-                continue
-            if g.get("url") in consumed:
-                continue
-            w, b = g.get("white", {}), g.get("black", {})
-            if w.get("username", "").lower() == u:
-                me, opp = w, b
-            elif b.get("username", "").lower() == u:
-                me, opp = b, w
-            else:
-                continue
-            if opp.get("username", "").lower() == u:
-                continue
-            moves = count_moves(g.get("pgn", ""))
-            item = {"url": g.get("url"), "end_time": g.get("end_time", 0), "time_class": g.get("time_class"), "opponent": opp.get("username", "")}
+    listed, current = archive_urls(u, now, fetch)
+    games = [g for url in listed for g in fetch(url).get("games", [])]
+    if current:
+        try:
+            games += fetch(current).get("games", [])
+        except ChessError:
+            pass  # ainda não há partidas neste mês
+    wins, played, refused, seen, newest = [], [], [], set(), 0
+    for g in games:
+        url, end = g.get("url"), g.get("end_time", 0)
+        if url in seen:
+            continue
+        seen.add(url)
+        newest = max(newest, end)
+        if end < floor or url in consumed:
+            continue
+        w, b = g.get("white", {}), g.get("black", {})
+        if w.get("username", "").lower() == u:
+            me, opp = w, b
+        elif b.get("username", "").lower() == u:
+            me, opp = b, w
+        else:
+            continue
+        if opp.get("username", "").lower() == u:
+            continue
+        won = me.get("result") == "win"
+        moves = count_moves(g.get("pgn", ""))
+        item = {"url": url, "end_time": end, "time_class": g.get("time_class"), "opponent": opp.get("username", "")}
+
+        why = None  # motivo para a partida não valer nada
+        if end < since:
+            why = "old"
+        elif g.get("rules") != "chess":
+            why = "variant"
+        elif g.get("time_class") not in classes:
+            why = "pace"
+        elif cfg["rated_only"] and not g.get("rated"):
+            why = "unrated"
+        if why is None:
             # vitória por abandono do rival não conta como vitória (mas a partida jogada conta)
-            if me.get("result") == "win" and opp.get("result") != "abandoned" and moves >= cfg["min_moves"]:
+            if won and opp.get("result") != "abandoned" and moves >= cfg["min_moves"]:
                 wins.append(item)
-            elif (me.get("result") != "abandoned" and moves >= cfg.get("played_min_moves", 0)
-                  and duration(g) >= cfg.get("played_min_minutes", 0) * 60):
+                continue
+            if (me.get("result") != "abandoned" and moves >= cfg.get("played_min_moves", 0)
+                    and duration(g) >= cfg.get("played_min_minutes", 0) * 60):
                 played.append(item)  # jogou de verdade: lances e tempo mínimos, sem largar a partida
+            why = "abandoned" if opp.get("result") == "abandoned" else "short"
+        if won:
+            refused.append({**item, "why": why, "as_played": bool(played) and played[-1]["url"] == url})
     wins.sort(key=lambda x: x["end_time"])
     played.sort(key=lambda x: x["end_time"])
+    if report is not None:
+        report["newest"] = newest
+        report["refused"] = sorted(refused, key=lambda x: x["end_time"])
     return wins, played

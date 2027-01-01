@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 
 from test_all import FakeAI, FakeOps, game  # noqa: E402
 
+from portao import chess_check  # noqa: E402
 from portao.client import ApiClient  # noqa: E402
 from portao.core import Store, describe_changes  # noqa: E402
 from portao.guard import Guard, make_server  # noqa: E402
@@ -188,6 +189,37 @@ class Activity(Base):
         details = self.history("acesso")
         self.assertEqual(details, ["painel do responsável aberto no PC", "senha do responsável errada no PC",
                                    "5 senhas erradas seguidas: painel travado por 5 minutos"])
+
+
+class WhyNot(Base):
+    """A verificação diz por que uma vitória ficou de fora."""
+
+    def test_says_why_each_win_did_not_count(self):
+        self.games = [game("a", at(10, 23), opp="ana"), game("b", at(11, 10), opp="bia", opp_result="abandoned"),
+                      game("c", at(11, 11), opp="caio", rated=False)]
+        r = self.guard.chess_check(now=at(11, 12))
+        self.assertIn("contra ana em 10/03 23:00 (terminou antes das 3h", r["message"])
+        self.assertIn("contra bia em 11/03 10:00 (o rival abandonou", r["message"])
+        self.assertIn("contra caio em 11/03 11:00 (partida sem ranking)", r["message"])
+        self.assertIn("Última partida que o Chess.com mostrou: 11/03 11:00", r["message"])
+        self.assertTrue(any(d.startswith("vitórias que não contaram") for d in self.history("xadrez")))
+
+    def test_reads_the_new_month_before_chess_com_lists_it(self):
+        base = "https://api.chess.com/pub/player/kid"
+        now = datetime.datetime(2027, 3, 1, 12, tzinfo=datetime.timezone.utc).timestamp()
+        new = game("novo", now - 60)
+        pages = {base + "/games/archives": {"archives": [base + "/games/2027/02"]},
+                 base + "/games/2027/02": {"games": []}, base + "/games/2027/03": {"games": [new]}}
+        wins, _ = chess_check.find_games("kid", self.store.config["chess"], [], now, pages.__getitem__)
+        self.assertEqual([w["url"] for w in wins], ["novo"])
+
+    def test_month_without_games_is_not_an_error(self):
+        def fetch(url):
+            if url.endswith("archives"):
+                return {"archives": []}
+            raise chess_check.ChessError("404")
+
+        self.assertEqual(chess_check.find_games("kid", self.store.config["chess"], [], at(11, 12), fetch), ([], []))
 
 
 if __name__ == "__main__":
