@@ -220,7 +220,6 @@ class DraughtsRules(unittest.TestCase):
             "perdeu": dgame(winner="black"),
             "empate": dgame(winner=None, status="draw"),
             "em andamento": dgame(status="started"),
-            "rival saiu": dgame(status="timeout"),
             "rival não começou": dgame(status="noStart"),
             "variante": dgame(variant="antidraughts"),
             "posição montada": dgame(fen="W:W1:B2"),
@@ -233,6 +232,10 @@ class DraughtsRules(unittest.TestCase):
             "computador fraco": dgame(ai=2),
         }.items():
             self.assertEqual(self.wins([g]), [], name)
+
+    def test_rival_leaving_is_a_win_but_not_a_short_game(self):
+        self.assertEqual(len(self.wins([dgame(status="timeout")])), 1)
+        self.assertEqual(self.wins([dgame(status="timeout", moves=8)]), [])
 
     def test_options(self):
         self.assertEqual(len(self.wins([dgame(rated=False)], rated_only=False)), 1)
@@ -273,8 +276,8 @@ class PlayedRules(unittest.TestCase):
                  cgame("flag", result="timeout"), cgame("rival-left", result="win", opp_result="abandoned"),
                  cgame("win", result="win", opp_result="resigned")]
         wins, played = self.split(games)
-        self.assertEqual(wins, ["win"])
-        self.assertEqual(sorted(played), ["draw", "flag", "loss", "mate", "rival-left"])
+        self.assertEqual(sorted(wins), ["rival-left", "win"])
+        self.assertEqual(sorted(played), ["draw", "flag", "loss", "mate"])
 
     def test_chess_losing_on_purpose_does_not_count(self):
         for name, g in {"poucos lances": cgame("a", moves=12), "rápida demais": cgame("a", lasted=100),
@@ -291,7 +294,7 @@ class PlayedRules(unittest.TestCase):
             g.setdefault("createdAt", g["lastMoveAt"] - 600_000)
             return [p["url"][-1] for p in draughts_check.find_games("kid", DEFAULT_CONFIG["draughts"], [], NOW, lambda u: ndjson([g]))[1]]
 
-        for g in (dgame(winner="black"), dgame(winner=None, status="draw"), dgame(winner="black", status="resign"), dgame(status="timeout")):
+        for g in (dgame(winner="black"), dgame(winner=None, status="draw"), dgame(winner="black", status="resign")):
             self.assertEqual(played(g), ["1"], g["status"])
         for name, g in {"saiu da partida": dgame(winner="black", status="timeout"), "abortada": dgame(winner=None, status="aborted"),
                         "em andamento": dgame(status="started"), "curta": dgame(winner="black", moves=20),

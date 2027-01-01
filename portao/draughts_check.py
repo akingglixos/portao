@@ -19,9 +19,9 @@ MAX_GAMES = 100  # sem login o site entrega cerca de 10 partidas por segundo
 # chave na API -> nome na tela ("standard" é a damas internacional, 10x10)
 VARIANTS = {"brazilian": "Brasileira (64 casas)", "standard": "Internacional (100 casas)", "russian": "Russa", "frisian": "Frísia"}
 
-# Só conta partida que terminou de verdade. "timeout" é o rival que saiu da partida: não conta.
-WIN_STATUSES = {"mate", "resign", "outoftime", "variantEnd"}
-FINISHED = WIN_STATUSES | {"draw", "stalemate"}  # para contar como partida jogada
+# Só conta partida que terminou de verdade. "timeout" é alguém que saiu: vale como vitória de quem ficou.
+FINISHED = {"mate", "resign", "outoftime", "variantEnd", "draw", "stalemate"}  # para contar como partida jogada
+WIN_STATUSES = {"mate", "resign", "outoftime", "variantEnd", "timeout"}
 
 
 class DraughtsError(Exception):

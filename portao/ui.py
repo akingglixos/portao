@@ -453,7 +453,7 @@ class App:
                 f"Cada vitória no Chess.com com a conta \"{c['username'] or '(não configurada)'}\" soma "
                 f"{c.get('minutes_per_win', 0)} minutos de uso.\n"
                 f"Vale partida {'valendo ranking, ' if c['rated_only'] else ''}com pelo menos {c['min_moves']} lances, "
-                f"{span(c)}. Vitória por abandono do rival não conta. Cada partida só vale uma vez."
+                f"{span(c)}. Se o rival abandonar a partida, a vitória conta. Cada partida só vale uma vez."
                 f"{played(c)}"
             )
         )
@@ -469,7 +469,7 @@ class App:
                     f"Cada vitória no Lidraughts com a conta \"{d['username'] or '(não configurada)'}\" soma "
                     f"{d['minutes_per_win']} minutos de uso.\n"
                     f"Vale: {names}. Pelo menos {d['min_moves']} lances, {span(d)}; "
-                    f"{'; '.join(against)}. Vitória porque o rival saiu não conta. Cada partida só vale uma vez."
+                    f"{'; '.join(against)}. Se o rival sair da partida, a vitória conta. Cada partida só vale uma vez."
                     f"{played(d)}"
                 )
             )

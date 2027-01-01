@@ -173,7 +173,7 @@ class Chess(unittest.TestCase):
             game("other", t, me="alguem"),
         ]
         wins = chess_check.find_wins("KID", self.CFG, ["used"], NOW, self.fetcher(games))
-        self.assertEqual([w["url"] for w in wins], ["ok2", "ok1"])
+        self.assertEqual([w["url"] for w in wins], ["ok2", "ok1", "abandon"])
 
     def test_black_side_and_bad_user(self):
         g = game("b", NOW - 100)

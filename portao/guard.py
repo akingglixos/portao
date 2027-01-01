@@ -329,7 +329,6 @@ class Guard:
             "variant": "não é xadrez comum",
             "pace": "ritmo de jogo não aceito",
             "unrated": "partida sem ranking",
-            "abandoned": "o rival abandonou",
             "short": f"menos de {cfg['min_moves']} lances",
         }
         out = []
@@ -365,6 +364,8 @@ class Guard:
         if not wins and not played:
             s.log(game, False, "verificou: nenhuma partida nova válida", now)
             msg = f"Nenhuma partida nova válida. Cada vitória soma {per_win} min."
+            if game == "xadrez":
+                msg += " Acabou de jogar? O Chess.com pode demorar alguns minutos para mostrar a partida."
             if s.config["daily_reset"]["enabled"]:
                 msg += f" Só contam partidas de depois das {s.config['daily_reset']['hour']}h."
             if per_game:

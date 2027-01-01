@@ -38,7 +38,7 @@ Para quem joga e não consegue ganhar não ficar sem tempo, derrota ou empate ta
 
 - Só conta partida que terminou. Quem larga a partida não recebe nada.
 - Vale o resto das regras da vitória (ritmo, ranking, nível do computador, janela de horas, cada partida só uma vez).
-- Vitória porque o rival saiu não conta como vitória, mas conta como partida jogada.
+- Rival que abandona ou sai da partida dá vitória normal, desde que a partida tenha o mínimo de lances.
 - Perder de propósito não compensa: é preciso jogar de verdade, rende menos que ganhar e acaba no limite do dia. Ainda assim, dá para jogar 20 lances sem se esforçar; veja os jogos de vez em quando.
 - Ajuste em *Responsável > Xadrez / Damas*, e o limite em *Geral*. `0` desliga.
 
@@ -48,7 +48,7 @@ A conferência usa a API pública do Lidraughts, sem chave. Em *Responsável > D
 
 - Contra pessoas, por padrão só vale partida com ranking. Adversário anônimo nunca vale.
 - Contra o computador nunca há ranking, e, pelo código do site, ele **não joga a brasileira nem a russa**: só a internacional (100 casas) e algumas variantes.
-- Não contam: empate, rival que saiu ou não começou, partida montada a partir de uma posição e partida curta.
+- Não contam: empate, rival que não começou, partida montada a partir de uma posição e partida curta.
 
 ## Dois modos de bloqueio
 
@@ -199,7 +199,7 @@ Saiba os limites antes de confiar:
 
 - **Quem é administrador ou tem a senha dele** desativa tudo. Por isso as duas contas.
 - **Modo de segurança do Windows** e **iniciar por outro sistema ou pendrive**: o serviço não roda lá. Uma proteção extra é senha na BIOS/UEFI e, se quiser, rodar `reagentc /disable` como administrador, que costuma tirar o menu de recuperação (reative com `reagentc /enable`). É também a sua rota de resgate se algo der errado.
-- **Xadrez:** não dá para saber se quem jogou foi a pessoa ou um programa/amigo. O Portão exige partidas com ranking, com um mínimo de lances, e ignora vitória por abandono do rival, mas isso só dificulta. A conta fica fixa; para trocar, só pelo painel. Quando uma vitória recente não conta, o botão de verificar diz o motivo; se não achar nada, mostra o horário da última partida que o Chess.com entregou (pode haver atraso).
+- **Xadrez:** não dá para saber se quem jogou foi a pessoa ou um programa/amigo. O Portão exige partidas com ranking, e com um mínimo de lances, mas isso só dificulta. A conta fica fixa; para trocar, só pelo painel. Quando uma vitória recente não conta, o botão de verificar diz o motivo; se não achar nada, mostra o horário da última partida que o Chess.com entregou (ele pode demorar minutos ou mais para mostrar uma partida; uma ganha pouco antes da virada do dia pode se perder).
 - **Damas:** as mesmas ressalvas. A conferência foi escrita a partir do código aberto do site e testada com respostas simuladas, **não contra o site real**: use *Testar conta* e jogue uma partida de teste antes de confiar.
 - **Resumo:** a IA pode ser enganada por um texto bem feito, e a pessoa pode pedir o resumo a outra IA e digitar. As perguntas de acompanhamento e a regra de não repetir a obra ajudam, e você pode ler os resumos no painel. Bloquear a colagem é um desestímulo, não uma garantia.
 - **Sites:** o bloqueio é feito no arquivo `hosts`. VPN, proxy, navegador portátil na pasta do usuário ou um subdomínio fora da lista contornam. Programas: um programa renomeado escapa do nome na lista.
@@ -244,7 +244,7 @@ PowerShell como administrador, na pasta do instalador: `.\desinstalar.ps1`. Ele 
 ## Para quem quiser mexer no código
 
 ```
-python -m unittest discover -s tests -v                       # lógica, serviço, atualização e lançadores (183 testes)
+python -m unittest discover -s tests -v                       # lógica, serviço, atualização e lançadores (184 testes)
 xvfb-run -a python tests/smoke_gui.py [pasta_de_capturas]     # abre a interface de verdade e clica (precisa de display)
 python -m portao selftest                                     # o mesmo autoteste que o atualizador roda antes de instalar
 python tests/site_e2e.py [pasta_de_capturas]                  # site rodando local + serviço + navegador (instruções no arquivo)

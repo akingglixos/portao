@@ -195,11 +195,10 @@ class WhyNot(Base):
     """A verificação diz por que uma vitória ficou de fora."""
 
     def test_says_why_each_win_did_not_count(self):
-        self.games = [game("a", at(10, 23), opp="ana"), game("b", at(11, 10), opp="bia", opp_result="abandoned"),
+        self.games = [game("a", at(10, 23), opp="ana"),
                       game("c", at(11, 11), opp="caio", rated=False)]
         r = self.guard.chess_check(now=at(11, 12))
         self.assertIn("contra ana em 10/03 23:00 (terminou antes das 3h", r["message"])
-        self.assertIn("contra bia em 11/03 10:00 (o rival abandonou", r["message"])
         self.assertIn("contra caio em 11/03 11:00 (partida sem ranking)", r["message"])
         self.assertIn("Última partida que o Chess.com mostrou: 11/03 11:00", r["message"])
         self.assertTrue(any(d.startswith("vitórias que não contaram") for d in self.history("xadrez")))

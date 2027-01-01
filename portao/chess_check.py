@@ -128,14 +128,14 @@ def find_games(username, cfg, consumed, now=None, fetch=fetch_json, report=None)
         elif cfg["rated_only"] and not g.get("rated"):
             why = "unrated"
         if why is None:
-            # vitória por abandono do rival não conta como vitória (mas a partida jogada conta)
-            if won and opp.get("result") != "abandoned" and moves >= cfg["min_moves"]:
+            # rival que abandona ou cai também dá vitória (senão bastaria ele sair para não perder)
+            if won and moves >= cfg["min_moves"]:
                 wins.append(item)
                 continue
             if (me.get("result") != "abandoned" and moves >= cfg.get("played_min_moves", 0)
                     and duration(g) >= cfg.get("played_min_minutes", 0) * 60):
                 played.append(item)  # jogou de verdade: lances e tempo mínimos, sem largar a partida
-            why = "abandoned" if opp.get("result") == "abandoned" else "short"
+            why = "short"
         if won:
             refused.append({**item, "why": why, "as_played": bool(played) and played[-1]["url"] == url})
     wins.sort(key=lambda x: x["end_time"])
